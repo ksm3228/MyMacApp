@@ -3,7 +3,7 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.4 — 메뉴바: 네트워크(이름·다운/업로드 속도) + 자동 업데이트
+// MyApp v1.5 — 메뉴바: 네트워크(이름·다운/업로드 속도) + 자동 업데이트
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func makeMenu(info: NSMenuItem, extra: [NSMenuItem]) -> NSMenu {
         let menu = NSMenu()
+        info.target = self
+        info.action = #selector(noop)   // 활성 항목으로 두어 회색이 아닌 검정 글자로 표시
         menu.addItem(info)
         menu.addItem(.separator())
         extra.forEach { menu.addItem($0) }
@@ -68,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         return menu
     }
+
+    @objc func noop() {}
 
     // MARK: - 네트워크
 
