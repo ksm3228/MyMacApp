@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v5.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v5.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -29,7 +29,7 @@ final class Stats: ObservableObject {
     @Published var barMode: String = UserDefaults.standard.string(forKey: "barMode") ?? "network" {
         didSet { UserDefaults.standard.set(barMode, forKey: "barMode") }
     }
-    static let defaultOrder = ["network", "storage", "bluetooth", "battery", "apps", "sleep"]
+    static let defaultOrder = ["network", "storage", "bluetooth", "battery", "apps", "sleep", "memo"]
     @Published var order: [String] = {
         let saved = UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []
         let valid = saved.filter { Stats.defaultOrder.contains($0) }
@@ -123,7 +123,7 @@ struct PanelView: View {
             Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
             Text(title).font(.system(size: 15, weight: .semibold))
             Spacer()
-            Button("설정…", action: action)
+            Button("설정…", action: action).controlSize(.small)
         }
     }
 
@@ -176,6 +176,8 @@ struct PanelView: View {
     }
 
     @State private var dragging: String? = nil
+    @AppStorage("memoText") private var memo = ""
+    @State private var memoCopied = false
     @State private var contentHeight: CGFloat = 400
 
     // 화면 높이에서 메뉴바·제목줄·상태줄·여백을 뺀 만큼만 칸 영역으로 사용
@@ -191,12 +193,13 @@ struct PanelView: View {
         case "bluetooth": bluetoothSection
         case "apps": appsSection
         case "sleep": sleepSection
+        case "memo": memoSection
         default: batterySection
         }
     }
 
     @ViewBuilder var networkSection: some View {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
                     Text("네트워크").font(.system(size: 15, weight: .semibold))
@@ -205,31 +208,31 @@ struct PanelView: View {
                     Toggle("", isOn: Binding(get: { s.wifiOn }, set: { actions.setWifi($0) }))
                         .toggleStyle(BlueSwitchStyle()).labelsHidden()
                         .disabled(!s.wifiAvailable)
-                    Button("설정…") { actions.openNetwork() }
+                    Button("설정…") { actions.openNetwork() }.controlSize(.small)
                 }
                 HStack(spacing: 12) {
                     Image(systemName: s.symbol)
                         .font(.system(size: 20))
                         .foregroundColor(.accentColor)
                         .frame(width: 26)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(s.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
-                        Text(s.kind).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(s.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                        Text(s.kind).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text("↓ \(s.down)").font(.system(size: 14).monospacedDigit())
-                        Text("↑ \(s.up)").font(.system(size: 14).monospacedDigit()).foregroundColor(.secondary)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("↓ \(s.down)").font(.system(size: 13).monospacedDigit())
+                        Text("↑ \(s.up)").font(.system(size: 13).monospacedDigit()).foregroundColor(.secondary)
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
 
                 // 와이파이 우선순위 자동 전환
                 HStack(spacing: 8) {
                     Toggle("자동 전환", isOn: $keeper.autoSwitch)
                         .toggleStyle(BlueCheckboxStyle())
-                        .font(.system(size: 14))
+                        .font(.system(size: 13))
                     if keeper.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Menu("연결") {
@@ -246,10 +249,11 @@ struct PanelView: View {
                         }
                     }
                     .fixedSize()
-                    Button("순위…") { actions.openRanking() }
+                    .controlSize(.small)
+                    Button("순위…") { actions.openRanking() }.controlSize(.small)
                 }
                 if !keeper.status.isEmpty {
-                    Text(keeper.status).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                    Text(keeper.status).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
                 } else if keeper.autoSwitch && keeper.ranking.isEmpty {
                     Text("[순위…]에서 우선순위를 먼저 정해 주세요").font(.system(size: 12)).foregroundColor(.orange)
                 }
@@ -257,101 +261,130 @@ struct PanelView: View {
     }
 
     @ViewBuilder var sleepSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header("잠자기 방지", actions.openBattery)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("뚜껑을 닫아도 켜 두기").font(.system(size: 14))
-                    Spacer()
-                    if sleeper.lidUntil != nil {
-                        Text("남은 시간 \(sleeper.remaining(sleeper.lidUntil))")
-                            .font(.system(size: 12).monospacedDigit()).foregroundColor(.accentColor)
-                    } else {
-                        Text("관리자 암호 필요").font(.system(size: 11)).foregroundColor(.secondary)
-                    }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
+                Text("잠자기 방지").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                if sleeper.lidUntil != nil {
+                    Text("닫아도 \(sleeper.remaining(sleeper.lidUntil)) 남음")
+                        .font(.system(size: 11).monospacedDigit()).foregroundColor(.accentColor)
                 }
+                if sleeper.openUntil != nil {
+                    Text("열린 동안 \(sleeper.remaining(sleeper.openUntil))")
+                        .font(.system(size: 11).monospacedDigit()).foregroundColor(.accentColor)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("닫아도").font(.system(size: 13)).frame(width: 48, alignment: .leading)
+                    .help("뚜껑을 닫아도 켜 두기 (관리자 암호 필요)")
                 Picker("", selection: Binding(get: { sleeper.lidChoice }, set: { sleeper.selectLid($0) })) {
                     ForEach(SleepGuard.lidOptions.indices, id: \.self) { i in Text(SleepGuard.lidOptions[i].0).tag(i) }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("뚜껑이 열렸을 때만 켜 두기").font(.system(size: 14))
-                    Spacer()
-                    if sleeper.openUntil != nil {
-                        Text("남은 시간 \(sleeper.remaining(sleeper.openUntil))")
-                            .font(.system(size: 12).monospacedDigit()).foregroundColor(.accentColor)
-                    }
-                }
+            HStack(spacing: 6) {
+                Text("열린 동안").font(.system(size: 13)).frame(width: 48, alignment: .leading)
+                    .help("뚜껑이 열렸을 때만 켜 두기")
                 Picker("", selection: Binding(get: { sleeper.openChoice }, set: { sleeper.selectOpen($0) })) {
                     ForEach(SleepGuard.openOptions.indices, id: \.self) { i in Text(SleepGuard.openOptions[i].0).tag(i) }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             }
             if !sleeper.message.isEmpty {
-                Text(sleeper.message).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2)
+                Text(sleeper.message).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
             }
         }
     }
 
     @ViewBuilder var appsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             header("내 웹앱", { actions.openURL(URL(string: "https://github.com/ksm3228/MyMacApp/releases")!) })
             WebAppsGrid(open: actions.openURL)
         }
     }
 
     @ViewBuilder var storageSection: some View {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
-                    Text("저장 공간").font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                    Button("설정…") { actions.openStorage() }
-                }
-                ProgressView(value: s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0)
-                    .progressViewStyle(.linear)
-                Text(String(format: "Macintosh HD  ·  사용 %.0f GB / %.0f GB  ·  남은 %.0f GB",
-                            s.diskUsed, s.diskTotal, s.diskTotal - s.diskUsed))
-                    .font(.system(size: 14))
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
+            Text("저장 공간").font(.system(size: 15, weight: .semibold)).fixedSize()
+            ProgressView(value: s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0)
+                .progressViewStyle(.linear)
+            Button { actions.openStorage() } label: {
+                Text(String(format: "%.0fGB 남음/%.0fGB", s.diskTotal - s.diskUsed, s.diskTotal))
+                    .font(.system(size: 12).monospacedDigit()).foregroundColor(.secondary)
             }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("저장 공간 설정 열기")
+        }
+    }
+
+    // 메모: 복붙용 임시 메모 (지우기 전까지 유지)
+    @ViewBuilder var memoSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
+                Text("메모").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button("붙여넣기") {
+                    if let t = NSPasteboard.general.string(forType: .string) {
+                        memo = memo.isEmpty ? t : memo + "\n" + t
+                    }
+                }
+                .controlSize(.small)
+                Button(memoCopied ? "복사됨" : "복사") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(memo, forType: .string)
+                    memoCopied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { memoCopied = false }
+                }
+                .controlSize(.small)
+                .disabled(memo.isEmpty)
+                Button("지우기") { memo = "" }
+                    .controlSize(.small)
+                    .disabled(memo.isEmpty)
+            }
+            TextEditor(text: $memo)
+                .font(.system(size: 13))
+                .frame(height: 64)
+                .padding(4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+        }
     }
 
     @ViewBuilder var bluetoothSection: some View {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 header("블루투스", actions.openBluetooth)
                 if !s.btLoaded {
                     Text("확인 중…").font(.system(size: 14)).foregroundColor(.secondary)
                 } else if s.btDevices.isEmpty {
                     Text("연결된 기기 없음").font(.system(size: 14)).foregroundColor(.secondary)
                 } else {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 5) {
                         ForEach(s.btDevices) { d in
-                            HStack(spacing: 12) {
+                            HStack(spacing: 10) {
                                 ZStack {
-                                    Circle().fill(Color.accentColor).frame(width: 30, height: 30)
+                                    Circle().fill(Color.accentColor).frame(width: 24, height: 24)
                                     Image(systemName: d.symbol)
-                                        .font(.system(size: 14, weight: .medium))
+                                        .font(.system(size: 11, weight: .medium))
                                         .foregroundColor(.white)
                                 }
                                 if d.levels.count > 1 {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(d.name).font(.system(size: 14)).lineLimit(1)
-                                        HStack(spacing: 12) {
+                                    Text(d.name).font(.system(size: 13)).lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    HStack(spacing: 10) {
                                             ForEach(d.levels, id: \.self) { lv in levelView(lv, device: d.name) }
-                                        }
                                     }
-                                    Spacer(minLength: 0)
                                 } else {
-                                    Text(d.name).font(.system(size: 14)).lineLimit(1)
+                                    Text(d.name).font(.system(size: 13)).lineLimit(1)
                                     Spacer(minLength: 8)
                                     if let lv = d.levels.first { levelView(lv, device: d.name) }
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
                 }
             }
@@ -384,7 +417,7 @@ struct PanelView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 10) {
             // 제목줄
             HStack(alignment: .firstTextBaseline) {
                 Text("통합제어앱").font(.system(size: 17, weight: .bold))
@@ -406,7 +439,7 @@ struct PanelView: View {
 
             // 칸들 (끌어서 순서 바꾸기) — 화면보다 길면 스크롤
             ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 9) {
             ForEach(s.order, id: \.self) { id in
                 section(id)
                     .contentShape(Rectangle())
@@ -452,7 +485,7 @@ struct PanelView: View {
                 Button("종료") { actions.quit() }
             }
         }
-        .padding(18)
+        .padding(14)
         .frame(width: 420)
         .background(
             ZStack {

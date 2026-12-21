@@ -44,28 +44,29 @@ struct WebAppsGrid: View {
     private var hidden: Set<String> { Set(hiddenRaw.split(separator: ",").map(String.init)) }
     private func setHidden(_ s: Set<String>) { hiddenRaw = s.sorted().joined(separator: ",") }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             Picker("", selection: $tab) {
                 ForEach(webAppCategories, id: \.self) { Text($0).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .controlSize(.small)
 
-            LazyVGrid(columns: columns, spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(webApps.filter { $0.category == tab && !hidden.contains($0.id) }) { app in
                     Button { open(app.url) } label: {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 3) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 9).fill(app.color).frame(width: 40, height: 40)
+                                RoundedRectangle(cornerRadius: 8).fill(app.color).frame(width: 34, height: 34)
                                 Image(systemName: app.symbol)
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(.white)
                             }
                             Text(app.name)
-                                .font(.system(size: 11))
+                                .font(.system(size: 10))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
@@ -79,7 +80,7 @@ struct WebAppsGrid: View {
                     }
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 10)
+            .padding(.horizontal, 6).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
             let hiddenHere = webApps.filter { $0.category == tab && hidden.contains($0.id) }
             if !hiddenHere.isEmpty {
