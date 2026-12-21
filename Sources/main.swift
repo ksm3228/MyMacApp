@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v4.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -194,7 +194,7 @@ struct PanelView: View {
                     Spacer()
                     Text("와이파이").font(.system(size: 14)).foregroundColor(.secondary)
                     Toggle("", isOn: Binding(get: { s.wifiOn }, set: { actions.setWifi($0) }))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .toggleStyle(BlueSwitchStyle()).labelsHidden()
                         .disabled(!s.wifiAvailable)
                     Button("설정…") { actions.openNetwork() }
                 }
@@ -219,7 +219,7 @@ struct PanelView: View {
                 // 와이파이 우선순위 자동 전환
                 HStack(spacing: 8) {
                     Toggle("자동 전환", isOn: $keeper.autoSwitch)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(BlueCheckboxStyle())
                         .font(.system(size: 14))
                     if keeper.busy { ProgressView().controlSize(.small) }
                     Spacer()

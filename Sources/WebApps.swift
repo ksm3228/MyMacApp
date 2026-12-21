@@ -82,3 +82,53 @@ struct WebAppsGrid: View {
         }
     }
 }
+
+// MARK: - 항상 또렷한 스위치·체크 상자 (비활성 창에서도 파란색 유지)
+
+struct BlueSwitchStyle: ToggleStyle {
+    @Environment(\.isEnabled) var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        return HStack(spacing: 6) {
+            configuration.label
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule()
+                    .fill(on ? Color(red: 0.0, green: 0.48, blue: 1.0) : Color.primary.opacity(0.18))
+                    .frame(width: 38, height: 22)
+                Circle()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+                    .frame(width: 18, height: 18)
+                    .padding(2)
+            }
+            .opacity(isEnabled ? 1 : 0.4)
+            .animation(.easeInOut(duration: 0.15), value: on)
+            .onTapGesture { if isEnabled { configuration.isOn.toggle() } }
+        }
+    }
+}
+
+struct BlueCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        return Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(on ? Color(red: 0.0, green: 0.48, blue: 1.0) : Color.clear)
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(on ? Color.clear : Color.primary.opacity(0.35), lineWidth: 1)
+                    if on {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                configuration.label
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
