@@ -66,13 +66,18 @@ enum InstantHotspot {
                 return .alreadyOn
             }
             // 개인용 핫스팟 묶음: 이름, (자물쇠), 핫스팟 아이콘이 나란히 있음
-            for i in items.indices where identifier(items[i]) == "wifi-network-\(phone)-hotspot" {
-                markers += 1
+            //  - 이전 macOS: wifi-network-<이름>-secure / wifi-network-<이름>-hotspot
+            //  - macOS 26.7: lock.fill / personalhotspot
+            let hotspotIDs: Set<String> = ["wifi-network-\(phone)-hotspot", "personalhotspot"]
+            let lockIDs: Set<String> = ["wifi-network-\(phone)-secure", "lock.fill"]
+            for i in items.indices where hotspotIDs.contains(identifier(items[i])) {
                 guard i > 0 else { continue }
                 var j = i - 1
-                if j > 0 && identifier(items[j]) == "wifi-network-\(phone)-secure" { j -= 1 }
+                if j > 0 && lockIDs.contains(identifier(items[j])) { j -= 1 }
                 let e = items[j]
-                guard text(e) == phone, value(e, kAXEnabledAttribute) as? Bool != false else { continue }
+                guard text(e) == phone else { continue }
+                markers += 1
+                guard value(e, kAXEnabledAttribute) as? Bool != false else { continue }
                 var raw: CFArray?
                 guard AXUIElementCopyActionNames(e, &raw) == .success, let names = raw as? [String] else { continue }
                 let picks = names.filter { name in
