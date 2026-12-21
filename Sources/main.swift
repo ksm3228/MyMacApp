@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v4.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -351,37 +351,29 @@ struct PanelView: View {
     }
 
     @ViewBuilder var batterySection: some View {
-            VStack(alignment: .leading, spacing: 10) {
-                header("배터리", actions.openBattery)
-                if !s.hasBattery {
-                    Text("내장 배터리 없음").font(.system(size: 14)).foregroundColor(.secondary)
-                } else {
-                    HStack(spacing: 12) {
-                        Image(systemName: batSymbol)
-                            .font(.system(size: 20))
-                            .foregroundColor(s.batPct <= 20 && !s.batOnAC ? .red : .accentColor)
-                            .frame(width: 26)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(s.batPct)%  ·  \(batState)").font(.system(size: 15, weight: .medium))
-                            if !s.batTime.isEmpty {
-                                Text(s.batTime).font(.system(size: 12)).foregroundColor(.secondary)
-                            }
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 3) {
-                            if let h = s.batHealth {
-                                Text("최대 용량 \(h)%").font(.system(size: 13))
-                                    .foregroundColor(h < 80 ? .orange : .primary)
-                            }
-                            if let c = s.batCycles {
-                                Text("충전 횟수 \(c)회").font(.system(size: 13)).foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
+            Text("배터리").font(.system(size: 15, weight: .semibold))
+            if !s.hasBattery {
+                Text("내장 배터리 없음").font(.system(size: 14)).foregroundColor(.secondary)
+            } else {
+                Image(systemName: batSymbol)
+                    .font(.system(size: 16))
+                    .foregroundColor(s.batPct <= 20 && !s.batOnAC ? .red : .accentColor)
+                Text("\(s.batPct)%").font(.system(size: 14, weight: .medium).monospacedDigit())
+                Text("· \(batState)").font(.system(size: 13)).foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                if let h = s.batHealth {
+                    Text("최대 \(h)%").font(.system(size: 12))
+                        .foregroundColor(h < 80 ? .orange : .secondary)
+                }
+                if let c = s.batCycles {
+                    Text("· 충전 \(c)회").font(.system(size: 12)).foregroundColor(.secondary)
                 }
             }
+        }
+        .lineLimit(1)
+        .help(s.batTime.isEmpty ? "" : s.batTime)
     }
 
     var body: some View {
