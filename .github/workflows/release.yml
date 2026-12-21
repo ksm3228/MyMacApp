@@ -1,0 +1,35 @@
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: ver
+        run: echo "v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)" >> "$GITHUB_OUTPUT"
+      - name: Skip if release exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.v }}" >/dev/null 2>&1; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        if: steps.check.outputs.skip != '1'
+        run: |
+          bash scripts/build.sh
+          cd dist && ditto -c -k --keepParent MyApp.app MyApp-macOS-arm64.zip
+      - name: Publish release
+        if: steps.check.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v${{ steps.ver.outputs.v }}"
+          gh release create "$V" dist/MyApp-macOS-arm64.zip --title "$V" --notes "MyApp $V"
