@@ -3,15 +3,12 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.2 — 메뉴바: 디스크 남은 용량 + 네트워크(이름·다운/업로드 속도)
+// MyApp v1.3 — 메뉴바: 네트워크(이름·다운/업로드 속도)
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var diskItem: NSStatusItem!
     var netItem: NSStatusItem!
-    let diskInfo = NSMenuItem(title: "확인 중…", action: nil, keyEquivalent: "")
     let netInfo = NSMenuItem(title: "확인 중…", action: nil, keyEquivalent: "")
-    var diskTimer: Timer?
     var netTimer: Timer?
 
     let location = CLLocationManager()
@@ -30,15 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        // 디스크 (오른쪽)
-        diskItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        diskItem.button?.title = "💾"
-        diskItem.menu = makeMenu(info: diskInfo, extra: [
-            menuItem("새로고침", #selector(refreshDisk), "r"),
-            menuItem("저장 공간 관리 열기", #selector(openStorage), "")
-        ])
-
-        // 네트워크 (디스크 왼쪽)
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         netItem.menu = makeMenu(info: netInfo, extra: [
             menuItem("네트워크 설정 열기", #selector(openNetwork), "")
@@ -46,9 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         location.requestWhenInUseAuthorization()
 
-        refreshDisk()
         tickNet()
-        diskTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.refreshDisk() }
         netTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickNet() }
         netTimer?.tolerance = 0.2
     }
@@ -69,33 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         return menu
-    }
-
-    // MARK: - 디스크
-
-    @objc func refreshDisk() {
-        let root = URL(fileURLWithPath: "/")
-        guard let v = try? root.resourceValues(forKeys: [
-                .volumeAvailableCapacityForImportantUsageKey,
-                .volumeTotalCapacityKey
-              ]),
-              let free = v.volumeAvailableCapacityForImportantUsage,
-              let total = v.volumeTotalCapacity else {
-            diskItem.button?.title = "💾 ?"
-            diskInfo.title = "용량을 읽지 못했습니다"
-            return
-        }
-        let freeGB = Double(free) / 1_000_000_000
-        let totalGB = Double(total) / 1_000_000_000
-        diskItem.button?.title = String(format: "💾 %.0fGB", freeGB)
-        diskInfo.title = String(format: "Macintosh HD  사용 %.0f GB / 전체 %.0f GB · 남은 %.0f GB",
-                                totalGB - freeGB, totalGB, freeGB)
-    }
-
-    @objc func openStorage() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     // MARK: - 네트워크
