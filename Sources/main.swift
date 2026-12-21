@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 import IOKit
 import IOKit.ps
 
-// MyApp v2.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -24,6 +25,21 @@ final class Stats: ObservableObject {
     @Published var memTotal = 0.0
     @Published var memFreePct: Int? = nil
     @Published var version = ""
+    static let defaultOrder = ["network", "storage", "bluetooth", "battery"]
+    @Published var order: [String] = {
+        let saved = UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []
+        let valid = saved.filter { Stats.defaultOrder.contains($0) }
+        return valid + Stats.defaultOrder.filter { !valid.contains($0) }
+    }() {
+        didSet { UserDefaults.standard.set(order, forKey: "sectionOrder") }
+    }
+
+    func move(_ id: String, by delta: Int) {
+        guard let i = order.firstIndex(of: id) else { return }
+        let j = i + delta
+        guard j >= 0, j < order.count else { return }
+        order.swapAt(i, j)
+    }
     @Published var btDevices: [BTDevice] = []
     @Published var btLoaded = false
     @Published var hasBattery = false
@@ -67,7 +83,8 @@ struct PanelView: View {
     }
 
     func header(_ title: String, _ action: @escaping () -> Void) -> some View {
-        HStack {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
             Text(title).font(.system(size: 15, weight: .semibold))
             Spacer()
             Button("설정…", action: action)
@@ -91,18 +108,21 @@ struct PanelView: View {
         return "배터리 사용 중"
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // 제목줄
-            HStack(alignment: .firstTextBaseline) {
-                Text("통합제어앱").font(.system(size: 17, weight: .bold))
-                Spacer()
-                Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
-            }
+    @State private var dragging: String? = nil
 
-            // 네트워크
+    @ViewBuilder func section(_ id: String) -> some View {
+        switch id {
+        case "network": networkSection
+        case "storage": storageSection
+        case "bluetooth": bluetoothSection
+        default: batterySection
+        }
+    }
+
+    @ViewBuilder var networkSection: some View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
                     Text("네트워크").font(.system(size: 15, weight: .semibold))
                     Spacer()
                     Text("와이파이").font(.system(size: 14)).foregroundColor(.secondary)
@@ -129,12 +149,12 @@ struct PanelView: View {
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
             }
+    }
 
-            Divider()
-
-            // 저장 공간
+    @ViewBuilder var storageSection: some View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
                     Text("저장 공간").font(.system(size: 15, weight: .semibold))
                     Spacer()
                     Button("설정…") { actions.openStorage() }
@@ -145,10 +165,9 @@ struct PanelView: View {
                             s.diskUsed, s.diskTotal, s.diskTotal - s.diskUsed))
                     .font(.system(size: 14))
             }
+    }
 
-            Divider()
-
-            // 블루투스
+    @ViewBuilder var bluetoothSection: some View {
             VStack(alignment: .leading, spacing: 10) {
                 header("블루투스", actions.openBluetooth)
                 if !s.btLoaded {
@@ -173,10 +192,9 @@ struct PanelView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
                 }
             }
+    }
 
-            Divider()
-
-            // 배터리
+    @ViewBuilder var batterySection: some View {
             VStack(alignment: .leading, spacing: 10) {
                 header("배터리", actions.openBattery)
                 if !s.hasBattery {
@@ -208,8 +226,35 @@ struct PanelView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
                 }
             }
+    }
 
-            Divider()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // 제목줄
+            HStack(alignment: .firstTextBaseline) {
+                Text("통합제어앱").font(.system(size: 17, weight: .bold))
+                Spacer()
+                Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
+            }
+
+            // 칸들 (끌어서 순서 바꾸기)
+            ForEach(s.order, id: \.self) { id in
+                section(id)
+                    .contentShape(Rectangle())
+                    .opacity(dragging == id ? 0.4 : 1)
+                    .onDrag {
+                        dragging = id
+                        return NSItemProvider(object: id as NSString)
+                    }
+                    .onDrop(of: [UTType.text], delegate: SectionDrop(target: id, s: s, dragging: $dragging))
+                    .contextMenu {
+                        Button("위로 이동") { withAnimation { s.move(id, by: -1) } }
+                            .disabled(s.order.first == id)
+                        Button("아래로 이동") { withAnimation { s.move(id, by: 1) } }
+                            .disabled(s.order.last == id)
+                    }
+                Divider()
+            }
 
             // 상태줄
             HStack(spacing: 8) {
@@ -232,6 +277,28 @@ struct PanelView: View {
         }
         .padding(18)
         .frame(width: 420)
+    }
+}
+
+struct SectionDrop: DropDelegate {
+    let target: String
+    let s: Stats
+    @Binding var dragging: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d != target,
+              let from = s.order.firstIndex(of: d),
+              let to = s.order.firstIndex(of: target) else { return }
+        withAnimation {
+            s.order.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }
 
