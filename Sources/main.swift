@@ -7,7 +7,7 @@ import SystemConfiguration
 import IOKit
 import IOKit.ps
 
-// MyApp v2.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -598,6 +598,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // 전원 공급원 목록의 액세서리 배터리 (이름 → [왼쪽/오른쪽/케이스/본체])
+    static func accessoryBatteryLevels() -> [String: [BTLevel]] {
+        var result: [String: [BTLevel]] = [:]
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return result }
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+                  (d[kIOPSTypeKey] as? String) != kIOPSInternalBatteryType,
+                  let name = d[kIOPSNameKey] as? String,
+                  let cur = d[kIOPSCurrentCapacityKey] as? Int else { continue }
+            let mx = d[kIOPSMaxCapacityKey] as? Int ?? 100
+            let pct = mx > 0 ? min(100, cur * 100 / mx) : cur
+            let part = (d["Part Identifier"] as? String ?? "").lowercased()
+            let label = part.contains("left") ? "왼쪽" : part.contains("right") ? "오른쪽" : part.contains("case") ? "케이스" : ""
+            result[name, default: []].append(BTLevel(label: label, pct: pct))
+        }
+        return result
+    }
+
     // 입력 장치(키보드·마우스 등)가 IORegistry에 알려 주는 배터리 % (이름 → %)
     static func hidBatteryLevels() -> [String: Int] {
         var result: [String: Int] = [:]
@@ -624,6 +643,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let first = arr.first,
               let connected = first["device_connected"] as? [[String: Any]] else { return [] }
         let hidBattery = hidBatteryLevels()
+        let accessories = accessoryBatteryLevels()
+        func fuzzy<T>(_ dict: [String: T], _ name: String) -> T? {
+            let n = name.lowercased()
+            return dict.first(where: { $0.key.lowercased().contains(n) || n.contains($0.key.lowercased()) })?.value
+        }
         var out: [BTDevice] = []
         for entry in connected {
             for (name, value) in entry {
@@ -637,16 +661,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 else if minor.contains("speaker") { symbol = "hifispeaker" }
                 else if minor.contains("game") { symbol = "gamecontroller" }
                 else { symbol = "dot.radiowaves.left.and.right" }
-                func pct(_ key: String) -> Int? {
-                    guard let v = info[key] as? String else { return nil }
-                    return Int(v.filter { $0.isNumber })
-                }
+                // 1) 기기 정보: 'battery'가 들어간 모든 항목에서 % 찾기
                 var levels: [BTLevel] = []
-                if let v = pct("device_batteryLevelMain") { levels.append(BTLevel(label: "", pct: v)) }
-                if let v = pct("device_batteryLevelLeft") { levels.append(BTLevel(label: "왼쪽", pct: v)) }
-                if let v = pct("device_batteryLevelRight") { levels.append(BTLevel(label: "오른쪽", pct: v)) }
-                if let v = pct("device_batteryLevelCase") { levels.append(BTLevel(label: "케이스", pct: v)) }
-                if levels.isEmpty, let v = hidBattery[name] { levels.append(BTLevel(label: "", pct: v)) }
+                for (key, raw) in info {
+                    let k = key.lowercased()
+                    guard k.contains("battery"), let v = raw as? String, v.contains("%"),
+                          let n = Int(v.filter { $0.isNumber }) else { continue }
+                    let label = k.contains("left") ? "왼쪽" : k.contains("right") ? "오른쪽" : k.contains("case") ? "케이스" : ""
+                    levels.append(BTLevel(label: label, pct: n))
+                }
+                // 2) 전원 공급원 목록(AirPods, BLE 키보드 등)
+                if levels.isEmpty, let v = accessories[name] ?? fuzzy(accessories, name) { levels = v }
+                // 3) 입력 장치 정보
+                if levels.isEmpty, let v = hidBattery[name] ?? fuzzy(hidBattery, name) { levels = [BTLevel(label: "", pct: v)] }
+                let order = ["": 0, "왼쪽": 1, "오른쪽": 2, "케이스": 3]
+                levels.sort { (order[$0.label] ?? 9) < (order[$1.label] ?? 9) }
                 let id = info["device_address"] as? String ?? name
                 out.append(BTDevice(id: id, name: name, symbol: symbol, levels: levels))
             }
