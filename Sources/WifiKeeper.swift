@@ -187,10 +187,30 @@ final class WifiKeeper: ObservableObject {
 
     // MARK: - 끊겼을 때 연결 순서 (lidguard candidates/order 와 같은 규칙)
 
-    private func recoveryOrder(current: String?) -> [String] {
+    /// 이름으로 직접 불러 보는 스캔 (숨어 있는 아이폰 핫스팟을 깨움). 응답 없으면 nil
+    func signalByName(_ ssid: String) -> Int? {
+        guard let iface = CWWiFiClient.shared().interface(),
+              let nets = try? iface.scanForNetworks(withName: ssid), !nets.isEmpty else { return nil }
+        return nets.map { $0.rssiValue }.max()
+    }
+
+    func looksLikePhone(_ n: String) -> Bool {
+        let l = n.lowercased()
+        return l.contains("iphone") || l.contains("ipad") || l.contains("hotspot") || n.contains("핫스팟")
+    }
+
+    private func recoveryOrder(current: String?, blind: Bool = false) -> [String] {
         let saved = savedNetworks()
-        let ranked = rankList.filter { saved.contains($0) }
-        let air = visible()
+        let ranked = rankList.filter { saved.contains($0) || looksLikePhone($0) }
+        var air = visible()
+        // 일반 스캔에 안 보이는 순위 망은 이름으로 다시 찾기 (아이폰·핫스팟은 항상, 나머지는 최대 3개)
+        var probes = 0
+        for n in ranked where air[n] == nil {
+            let phone = looksLikePhone(n)
+            guard phone || probes < 3 else { continue }
+            if !phone { probes += 1 }
+            if let r = signalByName(n) { air[n] = r }
+        }
         func rssi(_ n: String) -> Int { air[n] ?? Int.min }
         let now = Date()
         // 순위 망이 아닌 저장 망 중 가장 강한(-65dBm↑) 1개를 예비로
@@ -207,7 +227,13 @@ final class WifiKeeper: ObservableObject {
         let list = first + others + weak
         let fresh = list.filter { (failedUntil[$0] ?? .distantPast) <= now }
         let stale = list.filter { (failedUntil[$0] ?? .distantPast) > now }
-        return fresh + stale
+        // 첫 시도: 끝내 안 보인 순위 망도 이름만으로 연결해 봄 (아이폰 핫스팟 먼저)
+        var blindList: [String] = []
+        if blind {
+            let unseen = ranked.filter { !list.contains($0) && $0 != current }
+            blindList = unseen.filter { looksLikePhone($0) } + unseen.filter { !looksLikePhone($0) }.prefix(2)
+        }
+        return fresh + blindList + stale
     }
 
     // MARK: - 감시 루프
@@ -281,7 +307,9 @@ final class WifiKeeper: ObservableObject {
                     attempts += 1
                     setBusy(true)
                     var joined: String?
-                    for n in recoveryOrder(current: ssid) {
+                    let order = recoveryOrder(current: ssid, blind: attempts == 1)
+                    if order.isEmpty { setStatus("인터넷 끊김 · 주변에서 순위 네트워크를 찾지 못함") }
+                    for n in order {
                         setStatus("인터넷 끊김 → \(n) 연결 시도 (\(attempts)회차)")
                         if joinChecked(n) { joined = n; break }
                     }
