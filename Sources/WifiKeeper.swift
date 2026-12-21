@@ -51,6 +51,7 @@ final class WifiKeeper: ObservableObject {
     private var lastKeeperJoin: (ssid: String, at: Date)?
     private var nextSettingsAttempt = Date.distantPast
     private var discoveryMisses = 0
+    private var phoneSettleUntil = Date.distantPast   // [연결]을 누른 뒤 시스템이 연결을 마칠 때까지 다른 명령 금지
     @Published var instantHotspot: Bool = UserDefaults.standard.bool(forKey: "instantHotspot") {
         didSet {
             UserDefaults.standard.set(instantHotspot, forKey: "instantHotspot")
@@ -219,8 +220,9 @@ final class WifiKeeper: ObservableObject {
             setStatus("시스템 설정에서 아이폰 핫스팟을 찾지 못함 · \(Int(delay))초 뒤 다시")
             return nil
         }
-        // 핫스팟이 켜지고 인터넷이 될 때까지 최대 35초
-        let until = Date().addingTimeInterval(35)
+        // 핫스팟이 켜지고 인터넷이 될 때까지 최대 60초 (이 동안 다른 연결 명령 없음)
+        phoneSettleUntil = Date().addingTimeInterval(90)
+        let until = Date().addingTimeInterval(60)
         repeat {
             if (currentSSID() == phone || currentSSID() == nil) && internetOK() {
                 lastKeeperJoin = (phone, Date())
@@ -350,21 +352,27 @@ final class WifiKeeper: ObservableObject {
                         opLock.lock(); failedUntil[cur] = now.addingTimeInterval(lostPenalty); opLock.unlock()
                     }
                 }
-                if now >= nextAttempt, opLock.try() {
+                if now < phoneSettleUntil {
+                    setStatus("아이폰 핫스팟 연결 기다리는 중…")
+                } else if now >= nextAttempt, opLock.try() {
                     attempts += 1
                     setBusy(true)
                     var joined: String?
                     // 1) 보이는 순위 망 → 2) 아이폰 핫스팟 켜기(시스템 설정) → 3) 첫 시도면 이름만으로 연결
-                    let seen = recoveryOrder(current: ssid)
+                    //    '아이폰 핫스팟 자동 켜기'가 켜져 있으면 핫스팟에는 이름으로 연결하지 않음 (시스템과 경쟁 방지)
+                    let phone = phoneSSID
+                    let viaSettings = InstantHotspot.available && phone != nil
+                    let seen = recoveryOrder(current: ssid).filter { !(viaSettings && $0 == phone) }
                     for n in seen {
                         setStatus("인터넷 끊김 → \(n) 연결 시도 (\(attempts)회차)")
                         if joinChecked(n) { joined = n; break }
                     }
-                    if joined == nil, let phone = phoneSSID, !seen.contains(phone), activatePhone() == true {
+                    if joined == nil, viaSettings, let phone, activatePhone() == true {
                         joined = phone
                     }
-                    if joined == nil && attempts == 1 {
-                        let blind = recoveryOrder(current: ssid, blind: true).filter { !seen.contains($0) }
+                    if joined == nil && attempts == 1 && Date() >= phoneSettleUntil {
+                        let blind = recoveryOrder(current: ssid, blind: true)
+                            .filter { !seen.contains($0) && !(viaSettings && $0 == phone) }
                         for n in blind {
                             setStatus("인터넷 끊김 → \(n) 이름으로 연결 시도")
                             if joinChecked(n) { joined = n; break }
