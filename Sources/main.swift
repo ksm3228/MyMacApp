@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v3.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v3.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -89,6 +89,18 @@ struct PanelActions {
 }
 
 // MARK: - 패널 화면
+
+// 사운드 메뉴와 같은 메뉴 재질 배경 (항상 활성 상태로 또렷하게)
+struct PanelBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .menu
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
 
 struct PanelView: View {
     @ObservedObject var s: Stats
@@ -351,6 +363,7 @@ struct PanelView: View {
         }
         .padding(18)
         .frame(width: 420)
+        .background(PanelBackground().ignoresSafeArea())
     }
 }
 
@@ -436,6 +449,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = NSHostingController(rootView: PanelView(s: stats, actions: actions))
         popover.contentViewController = host
         popover.behavior = .transient
+        // 팝오버 자체(화살표 포함)도 메뉴 재질·활성 상태로
+        DispatchQueue.main.async { [weak self] in self?.fixPopoverBackground() }
         popover.animates = true
         popover.contentSize = host.view.fittingSize
         if #available(macOS 13.0, *) { host.sizingOptions = [.preferredContentSize] }
@@ -511,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             startOutsideMonitor()
+            fixPopoverBackground()
         }
     }
 
@@ -551,6 +567,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let on = sender.state != .on
         UserDefaults.standard.set(on, forKey: "autoLaunch")
         applyAutoLaunch(on)
+    }
+
+    func fixPopoverBackground() {
+        guard let frame = popover.contentViewController?.view.superview else { return }
+        func walk(_ v: NSView) {
+            if let fx = v as? NSVisualEffectView {
+                fx.material = .menu
+                fx.state = .active
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(frame)
     }
 
     // 다른 앱·다른 메뉴바 아이콘을 누르면 패널 닫기
