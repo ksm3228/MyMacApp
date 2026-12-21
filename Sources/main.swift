@@ -7,7 +7,7 @@ import SystemConfiguration
 import IOKit
 import IOKit.ps
 
-// MyApp v2.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.5 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -51,11 +51,26 @@ final class Stats: ObservableObject {
     @Published var batHealth: Int? = nil
 }
 
+struct BTLevel: Hashable {
+    let label: String   // "" / "왼쪽" / "오른쪽" / "케이스"
+    let pct: Int
+}
+
 struct BTDevice: Identifiable {
     let id: String
     let name: String
     let symbol: String
-    let battery: String
+    var levels: [BTLevel]
+}
+
+func batteryGlyph(_ pct: Int) -> String {
+    switch pct {
+    case 88...: return "battery.100"
+    case 63...: return "battery.75"
+    case 38...: return "battery.50"
+    case 13...: return "battery.25"
+    default: return "battery.0"
+    }
 }
 
 struct PanelActions {
@@ -178,13 +193,28 @@ struct PanelView: View {
                     VStack(spacing: 8) {
                         ForEach(s.btDevices) { d in
                             HStack(spacing: 12) {
-                                Image(systemName: d.symbol)
-                                    .font(.system(size: 16))
-                                    .foregroundColor(.accentColor)
-                                    .frame(width: 26)
+                                ZStack {
+                                    Circle().fill(Color.accentColor).frame(width: 30, height: 30)
+                                    Image(systemName: d.symbol)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(.white)
+                                }
                                 Text(d.name).font(.system(size: 14)).lineLimit(1)
                                 Spacer()
-                                Text(d.battery).font(.system(size: 13).monospacedDigit()).foregroundColor(.secondary)
+                                HStack(spacing: 10) {
+                                    ForEach(d.levels, id: \.self) { lv in
+                                        HStack(spacing: 4) {
+                                            if !lv.label.isEmpty {
+                                                Text(lv.label).font(.system(size: 11)).foregroundColor(.secondary)
+                                            }
+                                            Text("\(lv.pct)%").font(.system(size: 14).monospacedDigit())
+                                                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
+                                            Image(systemName: batteryGlyph(lv.pct))
+                                                .font(.system(size: 15))
+                                                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -553,11 +583,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // 입력 장치(키보드·마우스 등)가 IORegistry에 알려 주는 배터리 % (이름 → %)
+    static func hidBatteryLevels() -> [String: Int] {
+        var result: [String: Int] = [:]
+        for cls in ["AppleDeviceManagementHIDEventService", "IOHIDDevice", "IOHIDEventService"] {
+            var iter: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(cls), &iter) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(iter) }
+            var svc = IOIteratorNext(iter)
+            while svc != 0 {
+                defer { IOObjectRelease(svc); svc = IOIteratorNext(iter) }
+                guard let pctObj = IORegistryEntryCreateCFProperty(svc, "BatteryPercent" as CFString, kCFAllocatorDefault, 0)?
+                        .takeRetainedValue() as? NSNumber,
+                      let name = IORegistryEntryCreateCFProperty(svc, "Product" as CFString, kCFAllocatorDefault, 0)?
+                        .takeRetainedValue() as? String else { continue }
+                if result[name] == nil { result[name] = pctObj.intValue }
+            }
+        }
+        return result
+    }
+
     static func parseBluetooth(_ data: Data) -> [BTDevice] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let arr = root["SPBluetoothDataType"] as? [[String: Any]],
               let first = arr.first,
               let connected = first["device_connected"] as? [[String: Any]] else { return [] }
+        let hidBattery = hidBatteryLevels()
         var out: [BTDevice] = []
         for entry in connected {
             for (name, value) in entry {
@@ -571,13 +622,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 else if minor.contains("speaker") { symbol = "hifispeaker" }
                 else if minor.contains("game") { symbol = "gamecontroller" }
                 else { symbol = "dot.radiowaves.left.and.right" }
-                var parts: [String] = []
-                if let v = info["device_batteryLevelMain"] as? String { parts.append(v) }
-                if let v = info["device_batteryLevelLeft"] as? String { parts.append("왼쪽 \(v)") }
-                if let v = info["device_batteryLevelRight"] as? String { parts.append("오른쪽 \(v)") }
-                if let v = info["device_batteryLevelCase"] as? String { parts.append("케이스 \(v)") }
+                func pct(_ key: String) -> Int? {
+                    guard let v = info[key] as? String else { return nil }
+                    return Int(v.filter { $0.isNumber })
+                }
+                var levels: [BTLevel] = []
+                if let v = pct("device_batteryLevelMain") { levels.append(BTLevel(label: "", pct: v)) }
+                if let v = pct("device_batteryLevelLeft") { levels.append(BTLevel(label: "왼쪽", pct: v)) }
+                if let v = pct("device_batteryLevelRight") { levels.append(BTLevel(label: "오른쪽", pct: v)) }
+                if let v = pct("device_batteryLevelCase") { levels.append(BTLevel(label: "케이스", pct: v)) }
+                if levels.isEmpty, let v = hidBattery[name] { levels.append(BTLevel(label: "", pct: v)) }
                 let id = info["device_address"] as? String ?? name
-                out.append(BTDevice(id: id, name: name, symbol: symbol, battery: parts.joined(separator: " · ")))
+                out.append(BTDevice(id: id, name: name, symbol: symbol, levels: levels))
             }
         }
         return out.sorted { $0.name < $1.name }
