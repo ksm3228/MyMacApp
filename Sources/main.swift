@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v4.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -29,7 +29,7 @@ final class Stats: ObservableObject {
     @Published var barMode: String = UserDefaults.standard.string(forKey: "barMode") ?? "network" {
         didSet { UserDefaults.standard.set(barMode, forKey: "barMode") }
     }
-    static let defaultOrder = ["network", "storage", "bluetooth", "battery"]
+    static let defaultOrder = ["network", "storage", "bluetooth", "battery", "apps"]
     @Published var order: [String] = {
         let saved = UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []
         let valid = saved.filter { Stats.defaultOrder.contains($0) }
@@ -85,6 +85,7 @@ struct PanelActions {
     var openBluetooth: () -> Void
     var openBattery: () -> Void
     var openRanking: () -> Void
+    var openURL: (URL) -> Void
     var checkUpdate: () -> Void
     var quit: () -> Void
 }
@@ -180,6 +181,7 @@ struct PanelView: View {
         case "network": networkSection
         case "storage": storageSection
         case "bluetooth": bluetoothSection
+        case "apps": appsSection
         default: batterySection
         }
     }
@@ -243,6 +245,13 @@ struct PanelView: View {
                     Text("[순위…]에서 우선순위를 먼저 정해 주세요").font(.system(size: 12)).foregroundColor(.orange)
                 }
             }
+    }
+
+    @ViewBuilder var appsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header("내 웹앱", { actions.openURL(URL(string: "https://ksm3228.github.io/apps/")!) })
+            WebAppsGrid(open: actions.openURL)
+        }
     }
 
     @ViewBuilder var storageSection: some View {
@@ -483,6 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openBluetooth: { [weak self] in self?.closePanel(); self?.openPane("com.apple.BluetoothSettings") },
             openBattery: { [weak self] in self?.closePanel(); self?.openPane("com.apple.Battery-Settings.extension") },
             openRanking: { [weak self] in self?.closePanel(); self?.openRanking() },
+            openURL: { [weak self] url in self?.closePanel(); NSWorkspace.shared.open(url) },
             checkUpdate: { [weak self] in self?.closePanel(); self?.checkUpdate(manual: true) },
             quit: { NSApp.terminate(nil) }
         )
