@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v3.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v3.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -110,6 +110,21 @@ struct PanelView: View {
         }
     }
 
+    func levelView(_ lv: BTLevel) -> some View {
+        HStack(spacing: 4) {
+            if !lv.label.isEmpty {
+                Text(lv.label).font(.system(size: 11)).foregroundColor(.secondary)
+            }
+            Text("\(lv.pct)%").font(.system(size: 13).monospacedDigit())
+                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
+            Image(systemName: batteryGlyph(lv.pct))
+                .font(.system(size: 14))
+                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
     var batSymbol: String {
         if s.batCharging { return "battery.100.bolt" }
         switch s.batPct {
@@ -203,21 +218,18 @@ struct PanelView: View {
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundColor(.white)
                                 }
-                                Text(d.name).font(.system(size: 14)).lineLimit(1)
-                                Spacer()
-                                HStack(spacing: 10) {
-                                    ForEach(d.levels, id: \.self) { lv in
-                                        HStack(spacing: 4) {
-                                            if !lv.label.isEmpty {
-                                                Text(lv.label).font(.system(size: 11)).foregroundColor(.secondary)
-                                            }
-                                            Text("\(lv.pct)%").font(.system(size: 14).monospacedDigit())
-                                                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
-                                            Image(systemName: batteryGlyph(lv.pct))
-                                                .font(.system(size: 15))
-                                                .foregroundColor(lv.pct <= 20 ? .red : .secondary)
+                                if d.levels.count > 1 {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(d.name).font(.system(size: 14)).lineLimit(1)
+                                        HStack(spacing: 12) {
+                                            ForEach(d.levels, id: \.self) { lv in levelView(lv) }
                                         }
                                     }
+                                    Spacer(minLength: 0)
+                                } else {
+                                    Text(d.name).font(.system(size: 14)).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if let lv = d.levels.first { levelView(lv) }
                                 }
                             }
                         }
