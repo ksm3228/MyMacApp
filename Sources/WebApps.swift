@@ -21,24 +21,20 @@ let webAppCategories = ["진료", "생활·재정", "교회·모임", "기타"]
 
 let webApps: [WebApp] = [
     WebApp(id: "ward-app", name: "병동 환자", symbol: "cross.case.fill", color: hex("#0a84ff"), category: "진료"),
-    WebApp(id: "referral", name: "타과의뢰", symbol: "paperplane.fill", color: hex("#5e5ce6"), category: "진료"),
+    WebApp(id: "referral", name: "타과의뢰/진료의뢰지", symbol: "paperplane.fill", color: hex("#5e5ce6"), category: "진료"),
     WebApp(id: "weightreduction", name: "비만·골다공증", symbol: "scalemass.fill", color: hex("#30b0c7"), category: "진료"),
     WebApp(id: "telehealth", name: "비대면 진료", symbol: "video.fill", color: hex("#34c759"), category: "진료"),
-    WebApp(id: "budget", name: "가계부", symbol: "wonsign.circle.fill", color: hex("#ff9f0a"), category: "생활·재정"),
+    WebApp(id: "budget", name: "가계부/메모앱", symbol: "wonsign.circle.fill", color: hex("#ff9f0a"), category: "생활·재정"),
     WebApp(id: "refund", name: "연말정산", symbol: "doc.text.fill", color: hex("#ff6482"), category: "생활·재정"),
     WebApp(id: "mortgage", name: "주택자금", symbol: "house.fill", color: hex("#bf5af2"), category: "생활·재정"),
     WebApp(id: "car_care", name: "차계부", symbol: "car.fill", color: hex("#64d2ff"), category: "생활·재정"),
     WebApp(id: "Exercise_weight", name: "운동·체중", symbol: "figure.walk", color: hex("#30d158"), category: "생활·재정"),
     WebApp(id: "migraine_med", name: "약 복용", symbol: "pills.fill", color: hex("#ff453a"), category: "생활·재정"),
+    WebApp(id: "NCS", name: "콘티", symbol: "music.note", color: hex("#5856d6"), category: "교회·모임"),
     WebApp(id: "committee", name: "위원회 자료실", symbol: "folder.fill", color: hex("#ac8e68"), category: "교회·모임"),
     WebApp(id: "committe-budget", name: "회계 장부", symbol: "book.closed.fill", color: hex("#ffd60a"), category: "교회·모임"),
     WebApp(id: "mom_school", name: "어머니학교", symbol: "heart.fill", color: hex("#ff375f"), category: "교회·모임"),
-    WebApp(id: "NCS", name: "콘티", symbol: "music.note", color: hex("#5856d6"), category: "교회·모임"),
     WebApp(id: "Danang_travel", name: "여행 플래너", symbol: "airplane", color: hex("#32ade6"), category: "기타"),
-    WebApp(id: "PDF-to-PPTX", name: "PDF→PPTX", symbol: "doc.richtext.fill", color: hex("#ff9500"), category: "기타"),
-    WebApp(id: "meeting_image", name: "모임 이미지", symbol: "photo.fill", color: hex("#8e8e93"), category: "기타"),
-    WebApp(id: "Parkjongho_concert", name: "박종호 콘서트", symbol: "mic.fill", color: hex("#af52de"), category: "기타"),
-    WebApp(id: "AI_bot_Apetite", name: "AI 봇", symbol: "cpu", color: hex("#636366"), category: "기타"),
 ]
 
 struct WebAppsGrid: View {
