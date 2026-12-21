@@ -4,7 +4,7 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v2.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -50,7 +50,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 16) {
             // 제목줄
             HStack(alignment: .firstTextBaseline) {
-                Text("MyApp 네트워크").font(.system(size: 17, weight: .bold))
+                Text("통합제어앱").font(.system(size: 17, weight: .bold))
                 Spacer()
                 Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
             }
