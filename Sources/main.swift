@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v3.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v3.5 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -84,6 +84,7 @@ struct PanelActions {
     var openActivityMonitor: () -> Void
     var openBluetooth: () -> Void
     var openBattery: () -> Void
+    var openRanking: () -> Void
     var checkUpdate: () -> Void
     var quit: () -> Void
 }
@@ -104,6 +105,7 @@ struct PanelBackground: NSViewRepresentable {
 
 struct PanelView: View {
     @Environment(\.colorScheme) var scheme
+    @ObservedObject var keeper = WifiKeeper.shared
     @ObservedObject var s: Stats
     let actions: PanelActions
 
@@ -211,6 +213,35 @@ struct PanelView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+
+                // 와이파이 우선순위 자동 전환
+                HStack(spacing: 8) {
+                    Toggle("자동 전환", isOn: $keeper.autoSwitch)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 14))
+                    if keeper.busy { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Menu("연결") {
+                        if keeper.ranking.isEmpty && keeper.saved.isEmpty {
+                            Text("저장된 네트워크 없음")
+                        }
+                        ForEach(keeper.ranking, id: \.self) { n in
+                            Button("\(n)") { keeper.manualSwitch(n) }
+                        }
+                        let others = keeper.saved.filter { !keeper.ranking.contains($0) }
+                        if !others.isEmpty && !keeper.ranking.isEmpty { Divider() }
+                        ForEach(others, id: \.self) { n in
+                            Button(n) { keeper.manualSwitch(n) }
+                        }
+                    }
+                    .fixedSize()
+                    Button("순위…") { actions.openRanking() }
+                }
+                if !keeper.status.isEmpty {
+                    Text(keeper.status).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                } else if keeper.autoSwitch && keeper.ranking.isEmpty {
+                    Text("[순위…]에서 우선순위를 먼저 정해 주세요").font(.system(size: 12)).foregroundColor(.orange)
+                }
             }
     }
 
@@ -413,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var btLoading = false
     var outsideMonitor: Any?
     var autoItem: NSMenuItem?
+    var rankWindow: NSWindow?
     var btTick = 0
 
     let location = CLLocationManager()
@@ -450,6 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openActivityMonitor: { [weak self] in self?.closePanel(); self?.openActivityMonitor() },
             openBluetooth: { [weak self] in self?.closePanel(); self?.openPane("com.apple.BluetoothSettings") },
             openBattery: { [weak self] in self?.closePanel(); self?.openPane("com.apple.Battery-Settings.extension") },
+            openRanking: { [weak self] in self?.closePanel(); self?.openRanking() },
             checkUpdate: { [weak self] in self?.closePanel(); self?.checkUpdate(manual: true) },
             quit: { NSApp.terminate(nil) }
         )
@@ -475,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rightMenu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         location.requestWhenInUseAuthorization()
+        WifiKeeper.shared.start()
 
         // 로그인 시 자동 실행: 처음엔 켬, 이후 사용자가 고른 값 유지
         if UserDefaults.standard.object(forKey: "autoLaunch") == nil {
@@ -530,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             refreshStatus()
             loadBluetooth()
+            WifiKeeper.shared.refreshSaved()
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             startOutsideMonitor()
@@ -574,6 +609,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let on = sender.state != .on
         UserDefaults.standard.set(on, forKey: "autoLaunch")
         applyAutoLaunch(on)
+    }
+
+    func openRanking() {
+        if rankWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 480),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.title = "와이파이 우선순위"
+            w.isReleasedWhenClosed = false
+            rankWindow = w
+        }
+        rankWindow?.contentViewController = NSHostingController(rootView:
+            RankingView(keeper: WifiKeeper.shared, close: { [weak self] in self?.rankWindow?.close() }))
+        rankWindow?.center()
+        NSApp.activate(ignoringOtherApps: true)
+        rankWindow?.makeKeyAndOrderFront(nil)
     }
 
     func fixPopoverBackground() {
