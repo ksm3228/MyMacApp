@@ -3,12 +3,14 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.5 — 메뉴바: 네트워크(이름·다운/업로드 속도) + 자동 업데이트
+// MyApp v1.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var netItem: NSStatusItem!
     let netInfo = NSMenuItem(title: "확인 중…", action: nil, keyEquivalent: "")
+    var diskInfo: NSMenuItem!
+    var memInfo: NSMenuItem!
     var netTimer: Timer?
     var updateTimer: Timer?
     var updating = false
@@ -32,11 +34,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        netItem.menu = makeMenu(info: netInfo, extra: [
-            menuItem("네트워크 설정 열기", #selector(openNetwork), ""),
-            NSMenuItem.separator(),
-            menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u")
-        ])
+        diskInfo = menuItem("디스크 확인 중…", #selector(openStorage), "")
+        memInfo = menuItem("메모리 확인 중…", #selector(openActivityMonitor), "")
+        netInfo.target = self
+        netInfo.action = #selector(noop)   // 활성 항목으로 두어 검정 글자로 표시
+
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.addItem(netInfo)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("네트워크 설정 열기", #selector(openNetwork), ""))
+        menu.addItem(diskInfo)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u"))
+        menu.addItem(.separator())
+        menu.addItem(memInfo)
+        menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        netItem.menu = menu
+        refreshStatus()
 
         location.requestWhenInUseAuthorization()
 
@@ -59,19 +74,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    func makeMenu(info: NSMenuItem, extra: [NSMenuItem]) -> NSMenu {
-        let menu = NSMenu()
-        info.target = self
-        info.action = #selector(noop)   // 활성 항목으로 두어 회색이 아닌 검정 글자로 표시
-        menu.addItem(info)
-        menu.addItem(.separator())
-        extra.forEach { menu.addItem($0) }
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        return menu
+    @objc func noop() {}
+
+    // 메뉴를 열 때마다 디스크·메모리 갱신
+    func menuWillOpen(_ menu: NSMenu) { refreshStatus() }
+
+    func refreshStatus() {
+        diskInfo.title = diskText()
+        memInfo.title = memoryText()
     }
 
-    @objc func noop() {}
+    // MARK: - 디스크
+
+    func diskText() -> String {
+        let root = URL(fileURLWithPath: "/")
+        guard let v = try? root.resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey,
+                .volumeTotalCapacityKey
+              ]),
+              let free = v.volumeAvailableCapacityForImportantUsage,
+              let total = v.volumeTotalCapacity else {
+            return "디스크 용량을 읽지 못했습니다"
+        }
+        let freeGB = Double(free) / 1_000_000_000
+        let totalGB = Double(total) / 1_000_000_000
+        return String(format: "디스크  사용 %.0f GB / 전체 %.0f GB · 남은 %.0f GB",
+                      totalGB - freeGB, totalGB, freeGB)
+    }
+
+    @objc func openStorage() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - 메모리
+
+    func memoryText() -> String {
+        var stats = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &stats) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        let gib = 1_073_741_824.0
+        let total = Double(ProcessInfo.processInfo.physicalMemory) / gib
+        guard kr == KERN_SUCCESS else { return "메모리 정보를 읽지 못했습니다" }
+        let page = Double(vm_kernel_page_size)
+        let usedPages = Double(stats.internal_page_count) - Double(stats.purgeable_count)
+                      + Double(stats.wire_count) + Double(stats.compressor_page_count)
+        let used = usedPages * page / gib
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let freePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? " · 여유 \(level)%" : ""
+        return String(format: "메모리  사용 %.1f GB / 전체 %.0f GB", used, total) + freePct
+    }
+
+    @objc func openActivityMonitor() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+    }
 
     // MARK: - 네트워크
 
