@@ -7,7 +7,7 @@ import SystemConfiguration
 import IOKit
 import IOKit.ps
 
-// MyApp v2.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -362,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let popover = NSPopover()
     var rightMenu: NSMenu!
     var btLoading = false
+    var outsideMonitor: Any?
     var btTick = 0
 
     let location = CLLocationManager()
@@ -394,12 +395,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 패널
         let actions = PanelActions(
             setWifi: { [weak self] on in self?.setWifi(on) },
-            openNetwork: { [weak self] in self?.popover.performClose(nil); self?.openNetwork() },
-            openStorage: { [weak self] in self?.popover.performClose(nil); self?.openStorage() },
-            openActivityMonitor: { [weak self] in self?.popover.performClose(nil); self?.openActivityMonitor() },
-            openBluetooth: { [weak self] in self?.popover.performClose(nil); self?.openPane("com.apple.BluetoothSettings") },
-            openBattery: { [weak self] in self?.popover.performClose(nil); self?.openPane("com.apple.Battery-Settings.extension") },
-            checkUpdate: { [weak self] in self?.popover.performClose(nil); self?.checkUpdate(manual: true) },
+            openNetwork: { [weak self] in self?.closePanel(); self?.openNetwork() },
+            openStorage: { [weak self] in self?.closePanel(); self?.openStorage() },
+            openActivityMonitor: { [weak self] in self?.closePanel(); self?.openActivityMonitor() },
+            openBluetooth: { [weak self] in self?.closePanel(); self?.openPane("com.apple.BluetoothSettings") },
+            openBattery: { [weak self] in self?.closePanel(); self?.openPane("com.apple.Battery-Settings.extension") },
+            checkUpdate: { [weak self] in self?.closePanel(); self?.checkUpdate(manual: true) },
             quit: { NSApp.terminate(nil) }
         )
         let host = NSHostingController(rootView: PanelView(s: stats, actions: actions))
@@ -456,19 +457,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func statusClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            popover.performClose(nil)
+            closePanel()
             netItem.menu = rightMenu
             netItem.button?.performClick(nil)
             netItem.menu = nil
             return
         }
         if popover.isShown {
-            popover.performClose(nil)
+            closePanel()
         } else {
             refreshStatus()
             loadBluetooth()
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            startOutsideMonitor()
+        }
+    }
+
+    // 다른 앱·다른 메뉴바 아이콘을 누르면 패널 닫기
+    func startOutsideMonitor() {
+        if outsideMonitor != nil { return }
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.closePanel()
+        }
+    }
+
+    func closePanel() {
+        if popover.isShown { popover.performClose(nil) }
+        if let m = outsideMonitor {
+            NSEvent.removeMonitor(m)
+            outsideMonitor = nil
         }
     }
 
