@@ -32,4 +32,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V="v${{ steps.ver.outputs.v }}"
-          gh release create "$V" dist/MyApp-macOS-arm64.zip --title "$V" --notes-file NOTES.md
+          gh release create "$V" dist/MyApp-macOS-arm64.zip --title "$V" --notes-file "notes/$V.md"
+      - name: Sync release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in notes/v*.md; do
+            t=$(basename "$f" .md)
+            gh release view "$t" >/dev/null 2>&1 && gh release edit "$t" --notes-file "$f" || true
+          done

@@ -1,0 +1,2 @@
+- Added automatic updates: the app checks GitHub every 10 minutes and installs new versions by itself.
+- Added "Check for Updates" to the menu, showing the current version.
