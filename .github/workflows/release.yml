@@ -21,6 +21,23 @@ jobs:
           if gh release view "v${{ steps.ver.outputs.v }}" >/dev/null 2>&1; then
             echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
+      - name: Import signing certificate (optional)
+        if: steps.check.outputs.skip != '1'
+        env:
+          SIGN_P12: ${{ secrets.SIGN_P12 }}
+          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: |
+          if [ -n "$SIGN_P12" ]; then
+            KC="$RUNNER_TEMP/sign.keychain-db"
+            security create-keychain -p ci "$KC"
+            security set-keychain-settings "$KC"
+            security unlock-keychain -p ci "$KC"
+            echo "$SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+            security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P "$SIGN_P12_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KC" >/dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            echo "SIGN_ID=KSM MyApp Signing" >> "$GITHUB_ENV"
+          fi
       - name: Build
         if: steps.check.outputs.skip != '1'
         run: |

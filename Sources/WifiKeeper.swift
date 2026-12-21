@@ -49,6 +49,15 @@ final class WifiKeeper: ObservableObject {
     private var failedUntil: [String: Date] = [:]
     private var pinnedUntil: Date?
     private var lastKeeperJoin: (ssid: String, at: Date)?
+    private var nextSettingsAttempt = Date.distantPast
+    private var discoveryMisses = 0
+    @Published var instantHotspot: Bool = UserDefaults.standard.bool(forKey: "instantHotspot") {
+        didSet {
+            UserDefaults.standard.set(instantHotspot, forKey: "instantHotspot")
+            if instantHotspot { InstantHotspot.requestPermission() }
+        }
+    }
+    var phoneSSID: String? { rankList.first(where: { looksLikePhone($0) }) }
 
     func start() {
         guard !started else { return }
@@ -185,6 +194,44 @@ final class WifiKeeper: ObservableObject {
         }
     }
 
+    // MARK: - 인스턴트 핫스팟 (시스템 설정에서 '연결' 대신 누르기)
+
+    /// true: 핫스팟으로 인터넷 연결됨, false/nil: 실패 또는 시도 안 함
+    private func activatePhone() -> Bool? {
+        guard InstantHotspot.available, Date() >= nextSettingsAttempt, let phone = phoneSSID else { return nil }
+        if currentSSID() == phone { return nil }
+        setStatus("아이폰 핫스팟 켜는 중 (시스템 설정)…")
+        let result = InstantHotspot.select(phone: phone) { [weak self] in
+            guard let self else { return false }
+            return self.enabled && self.currentSSID() != phone
+        }
+        switch result {
+        case .pressed, .uncertain, .alreadyOn:
+            discoveryMisses = 0
+            nextSettingsAttempt = Date().addingTimeInterval(90)
+        case .cancelled:
+            nextSettingsAttempt = Date().addingTimeInterval(15)
+            return false
+        default:
+            discoveryMisses += 1
+            let delay: Double = discoveryMisses <= 1 ? 15 : (discoveryMisses == 2 ? 30 : 90)
+            nextSettingsAttempt = Date().addingTimeInterval(delay)
+            setStatus("시스템 설정에서 아이폰 핫스팟을 찾지 못함 · \(Int(delay))초 뒤 다시")
+            return nil
+        }
+        // 핫스팟이 켜지고 인터넷이 될 때까지 최대 35초
+        let until = Date().addingTimeInterval(35)
+        repeat {
+            if (currentSSID() == phone || currentSSID() == nil) && internetOK() {
+                lastKeeperJoin = (phone, Date())
+                failedUntil[phone] = nil
+                return true
+            }
+            Thread.sleep(forTimeInterval: 1)
+        } while Date() < until
+        return false
+    }
+
     // MARK: - 끊겼을 때 연결 순서 (lidguard candidates/order 와 같은 규칙)
 
     /// 이름으로 직접 불러 보는 스캔 (숨어 있는 아이폰 핫스팟을 깨움). 응답 없으면 nil
@@ -307,11 +354,24 @@ final class WifiKeeper: ObservableObject {
                     attempts += 1
                     setBusy(true)
                     var joined: String?
-                    let order = recoveryOrder(current: ssid, blind: attempts == 1)
-                    if order.isEmpty { setStatus("인터넷 끊김 · 주변에서 순위 네트워크를 찾지 못함") }
-                    for n in order {
+                    // 1) 보이는 순위 망 → 2) 아이폰 핫스팟 켜기(시스템 설정) → 3) 첫 시도면 이름만으로 연결
+                    let seen = recoveryOrder(current: ssid)
+                    for n in seen {
                         setStatus("인터넷 끊김 → \(n) 연결 시도 (\(attempts)회차)")
                         if joinChecked(n) { joined = n; break }
+                    }
+                    if joined == nil, let phone = phoneSSID, !seen.contains(phone), activatePhone() == true {
+                        joined = phone
+                    }
+                    if joined == nil && attempts == 1 {
+                        let blind = recoveryOrder(current: ssid, blind: true).filter { !seen.contains($0) }
+                        for n in blind {
+                            setStatus("인터넷 끊김 → \(n) 이름으로 연결 시도")
+                            if joinChecked(n) { joined = n; break }
+                        }
+                    }
+                    if joined == nil && seen.isEmpty && attempts == 1 {
+                        setStatus("인터넷 끊김 · 주변에서 순위 네트워크를 찾지 못함")
                     }
                     setBusy(false)
                     opLock.unlock()
@@ -447,6 +507,24 @@ struct RankingView: View {
                     }
                 }
                 .buttonStyle(.borderless)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("아이폰 핫스팟 자동 켜기", isOn: $keeper.instantHotspot)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 14))
+                Text("인터넷이 끊기고 핫스팟이 안 보일 때 시스템 설정 › Wi-Fi에서 아이폰 핫스팟 '연결'을 대신 누릅니다. 순위 목록의 iPhone 이름을 사용하며 '손쉬운 사용' 권한이 필요합니다.")
+                    .font(.system(size: 11)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if keeper.instantHotspot && !InstantHotspot.trusted {
+                    Button("손쉬운 사용 권한 열기") {
+                        InstantHotspot.requestPermission()
+                        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(u)
+                        }
+                    }
+                    .font(.system(size: 12))
+                }
             }
 
             Divider()

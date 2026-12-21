@@ -15,5 +15,5 @@ if [ -f "$ROOT/assets/icon.png" ]; then
   done
   iconutil -c icns "$SET" -o "$DIST/Contents/Resources/AppIcon.icns"
 fi
-codesign --force --sign - "$DIST"
+codesign --force --sign "${SIGN_ID:--}" "$DIST"
 echo "완료: $DIST"
