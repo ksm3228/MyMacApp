@@ -7,7 +7,7 @@ import SystemConfiguration
 import IOKit
 import IOKit.ps
 
-// MyApp v2.5 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -25,6 +25,9 @@ final class Stats: ObservableObject {
     @Published var memTotal = 0.0
     @Published var memFreePct: Int? = nil
     @Published var version = ""
+    @Published var barMode: String = UserDefaults.standard.string(forKey: "barMode") ?? "network" {
+        didSet { UserDefaults.standard.set(barMode, forKey: "barMode") }
+    }
     static let defaultOrder = ["network", "storage", "bluetooth", "battery"]
     @Published var order: [String] = {
         let saved = UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []
@@ -264,6 +267,18 @@ struct PanelView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("통합제어앱").font(.system(size: 17, weight: .bold))
                 Spacer()
+                Text("메뉴바").font(.system(size: 13)).foregroundColor(.secondary)
+                Picker("", selection: $s.barMode) {
+                    Text("네트워크").tag("network")
+                    Text("저장 공간").tag("storage")
+                    Text("배터리").tag("battery")
+                    Text("메모리").tag("memory")
+                    Text("블루투스").tag("bluetooth")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .frame(width: 100)
                 Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
             }
 
@@ -718,7 +733,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastIface = iface ?? ""
         lastTime = now
 
-        netItem.button?.image = render(symbol: symbol, name: name, down: down, up: up)
 
         stats.symbol = symbol
         stats.name = iface == nil ? "연결 없음" : (symbol == "wifi" ? (wifi?.ssid() ?? "Wi-Fi") : "유선 네트워크")
@@ -727,11 +741,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stats.up = fmt(up)
         stats.wifiAvailable = wifi != nil
         stats.wifiOn = wifi?.powerOn() ?? false
-        if popover.isShown {
+        let mode = stats.barMode
+        if popover.isShown || mode != "network" {
             refreshStatus()
-            btTick += 1
-            if btTick % 30 == 0 { loadBluetooth() }
         }
+        btTick += 1
+        if (popover.isShown && btTick % 30 == 0) || (mode == "bluetooth" && !popover.isShown && btTick % 60 == 1) {
+            loadBluetooth()
+        }
+        updateBarIcon(mode: mode, symbol: symbol, name: name, down: down, up: up)
+    }
+
+    // 메뉴바에 보여 줄 대표 항목
+    func updateBarIcon(mode: String, symbol: String, name: String?, down: Double, up: Double) {
+        let img: NSImage
+        switch mode {
+        case "storage":
+            img = renderSimple(symbol: "internaldrive",
+                               text: String(format: "%.0fGB 남음", stats.diskTotal - stats.diskUsed))
+        case "battery":
+            img = stats.hasBattery
+                ? renderSimple(symbol: stats.batCharging ? "battery.100.bolt" : batteryGlyph(stats.batPct),
+                               text: "\(stats.batPct)%")
+                : renderSimple(symbol: "powerplug", text: "전원")
+        case "memory":
+            img = renderSimple(symbol: "memorychip",
+                               text: stats.memFreePct.map { "여유 \($0)%" } ?? String(format: "%.1fGB", stats.memUsed))
+        case "bluetooth":
+            if let d = stats.btDevices.first(where: { !$0.levels.isEmpty }) {
+                let low = d.levels.map(\.pct).min() ?? 0
+                img = renderSimple(symbol: d.symbol, text: "\(low)%")
+            } else {
+                img = renderSimple(symbol: "dot.radiowaves.left.and.right",
+                                   text: stats.btDevices.isEmpty ? "없음" : "\(stats.btDevices.count)대")
+            }
+        default:
+            img = render(symbol: symbol, name: name, down: down, up: up)
+        }
+        netItem.button?.image = img
+    }
+
+    func renderSimple(symbol: String, text: String) -> NSImage {
+        let attr: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.black]
+        let size = (text as NSString).size(withAttributes: attr)
+        let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        let iconW: CGFloat = 20, gap: CGFloat = 3, h: CGFloat = 22
+        let img = NSImage(size: NSSize(width: ceil(iconW + gap + size.width), height: h), flipped: false) { _ in
+            if let sym {
+                let sz = sym.size
+                sym.draw(in: NSRect(x: (iconW - sz.width) / 2, y: (h - sz.height) / 2, width: sz.width, height: sz.height))
+            }
+            (text as NSString).draw(at: NSPoint(x: iconW + gap, y: (h - size.height) / 2), withAttributes: attr)
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     func render(symbol: String, name: String?, down: Double, up: Double) -> NSImage {
