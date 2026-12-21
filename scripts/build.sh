@@ -6,5 +6,14 @@ rm -rf "$DIST" && mkdir -p "$DIST/Contents/MacOS"
 swiftc -O -parse-as-library -target arm64-apple-macos12 \
   -framework AppKit -framework CoreWLAN -framework CoreLocation -framework SystemConfiguration "$ROOT"/Sources/*.swift -o "$DIST/Contents/MacOS/MyApp"
 cp "$ROOT/Info.plist" "$DIST/Contents/"
+if [ -f "$ROOT/assets/icon.png" ]; then
+  mkdir -p "$DIST/Contents/Resources"
+  SET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$SET"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$ROOT/assets/icon.png" --out "$SET/icon_${s}x${s}.png" >/dev/null
+    d=$((s*2)); sips -z $d $d "$ROOT/assets/icon.png" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$SET" -o "$DIST/Contents/Resources/AppIcon.icns"
+fi
 codesign --force --sign - "$DIST"
 echo "완료: $DIST"

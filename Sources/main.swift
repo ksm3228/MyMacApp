@@ -3,7 +3,7 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
+// MyApp v1.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
