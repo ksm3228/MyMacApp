@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v4.5 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -29,7 +29,7 @@ final class Stats: ObservableObject {
     @Published var barMode: String = UserDefaults.standard.string(forKey: "barMode") ?? "network" {
         didSet { UserDefaults.standard.set(barMode, forKey: "barMode") }
     }
-    static let defaultOrder = ["network", "storage", "bluetooth", "battery", "apps"]
+    static let defaultOrder = ["network", "storage", "bluetooth", "battery", "apps", "sleep"]
     @Published var order: [String] = {
         let saved = UserDefaults.standard.stringArray(forKey: "sectionOrder") ?? []
         let valid = saved.filter { Stats.defaultOrder.contains($0) }
@@ -107,6 +107,7 @@ struct PanelBackground: NSViewRepresentable {
 struct PanelView: View {
     @Environment(\.colorScheme) var scheme
     @ObservedObject var keeper = WifiKeeper.shared
+    @ObservedObject var sleeper = SleepGuard.shared
     @ObservedObject var s: Stats
     let actions: PanelActions
 
@@ -182,6 +183,7 @@ struct PanelView: View {
         case "storage": storageSection
         case "bluetooth": bluetoothSection
         case "apps": appsSection
+        case "sleep": sleepSection
         default: batterySection
         }
     }
@@ -245,6 +247,45 @@ struct PanelView: View {
                     Text("[순위…]에서 우선순위를 먼저 정해 주세요").font(.system(size: 12)).foregroundColor(.orange)
                 }
             }
+    }
+
+    @ViewBuilder var sleepSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header("잠자기 방지", actions.openBattery)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("뚜껑을 닫아도 켜 두기").font(.system(size: 14))
+                    Spacer()
+                    if sleeper.lidUntil != nil {
+                        Text("남은 시간 \(sleeper.remaining(sleeper.lidUntil))")
+                            .font(.system(size: 12).monospacedDigit()).foregroundColor(.accentColor)
+                    } else {
+                        Text("관리자 암호 필요").font(.system(size: 11)).foregroundColor(.secondary)
+                    }
+                }
+                Picker("", selection: Binding(get: { sleeper.lidChoice }, set: { sleeper.selectLid($0) })) {
+                    ForEach(SleepGuard.lidOptions.indices, id: \.self) { i in Text(SleepGuard.lidOptions[i].0).tag(i) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("뚜껑이 열렸을 때만 켜 두기").font(.system(size: 14))
+                    Spacer()
+                    if sleeper.openUntil != nil {
+                        Text("남은 시간 \(sleeper.remaining(sleeper.openUntil))")
+                            .font(.system(size: 12).monospacedDigit()).foregroundColor(.accentColor)
+                    }
+                }
+                Picker("", selection: Binding(get: { sleeper.openChoice }, set: { sleeper.selectOpen($0) })) {
+                    ForEach(SleepGuard.openOptions.indices, id: \.self) { i in Text(SleepGuard.openOptions[i].0).tag(i) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            if !sleeper.message.isEmpty {
+                Text(sleeper.message).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2)
+            }
+        }
     }
 
     @ViewBuilder var appsSection: some View {
@@ -519,6 +560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         location.requestWhenInUseAuthorization()
         WifiKeeper.shared.start()
+        _ = SleepGuard.shared
 
         // 로그인 시 자동 실행: 처음엔 켬, 이후 사용자가 고른 값 유지
         if UserDefaults.standard.object(forKey: "autoLaunch") == nil {

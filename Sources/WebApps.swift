@@ -44,6 +44,9 @@ let webApps: [WebApp] = [
 struct WebAppsGrid: View {
     let open: (URL) -> Void
     @AppStorage("webAppsTab") private var tab = "진료"
+    @AppStorage("hiddenWebApps") private var hiddenRaw = ""
+    private var hidden: Set<String> { Set(hiddenRaw.split(separator: ",").map(String.init)) }
+    private func setHidden(_ s: Set<String>) { hiddenRaw = s.sorted().joined(separator: ",") }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
@@ -56,7 +59,7 @@ struct WebAppsGrid: View {
             .labelsHidden()
 
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(webApps.filter { $0.category == tab }) { app in
+                ForEach(webApps.filter { $0.category == tab && !hidden.contains($0.id) }) { app in
                     Button { open(app.url) } label: {
                         VStack(spacing: 5) {
                             ZStack {
@@ -75,10 +78,24 @@ struct WebAppsGrid: View {
                     }
                     .buttonStyle(.plain)
                     .help(app.url.absoluteString)
+                    .contextMenu {
+                        Button("숨기기") { var h = hidden; h.insert(app.id); setHidden(h) }
+                    }
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+            let hiddenHere = webApps.filter { $0.category == tab && hidden.contains($0.id) }
+            if !hiddenHere.isEmpty {
+                Menu("숨긴 앱 \(hiddenHere.count)개") {
+                    ForEach(hiddenHere) { app in
+                        Button("\(app.name) 다시 보이기") { var h = hidden; h.remove(app.id); setHidden(h) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.system(size: 12))
+            }
         }
     }
 }
