@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v3.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v3.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -110,9 +110,25 @@ struct PanelView: View {
         }
     }
 
-    func levelView(_ lv: BTLevel) -> some View {
+    // 왼쪽/오른쪽/케이스 그림 이름 (없으면 nil → 글자로 표시)
+    func partSymbol(_ label: String, device: String) -> String? {
+        let pro = device.lowercased().contains("pro")
+        let candidates: [String]
+        switch label {
+        case "왼쪽": candidates = pro ? ["airpodspro.left", "airpod.left"] : ["airpod.left"]
+        case "오른쪽": candidates = pro ? ["airpodspro.right", "airpod.right"] : ["airpod.right"]
+        case "케이스": candidates = pro ? ["airpodspro.chargingcase.wireless", "airpods.chargingcase", "case"]
+                                       : ["airpods.chargingcase", "airpods.chargingcase.wireless", "case"]
+        default: return nil
+        }
+        return candidates.first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
+    }
+
+    func levelView(_ lv: BTLevel, device: String) -> some View {
         HStack(spacing: 4) {
-            if !lv.label.isEmpty {
+            if let sym = partSymbol(lv.label, device: device) {
+                Image(systemName: sym).font(.system(size: 15)).foregroundColor(.primary)
+            } else if !lv.label.isEmpty {
                 Text(lv.label).font(.system(size: 11)).foregroundColor(.secondary)
             }
             Text("\(lv.pct)%").font(.system(size: 13).monospacedDigit())
@@ -222,14 +238,14 @@ struct PanelView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(d.name).font(.system(size: 14)).lineLimit(1)
                                         HStack(spacing: 12) {
-                                            ForEach(d.levels, id: \.self) { lv in levelView(lv) }
+                                            ForEach(d.levels, id: \.self) { lv in levelView(lv, device: d.name) }
                                         }
                                     }
                                     Spacer(minLength: 0)
                                 } else {
                                     Text(d.name).font(.system(size: 14)).lineLimit(1)
                                     Spacer(minLength: 8)
-                                    if let lv = d.levels.first { levelView(lv) }
+                                    if let lv = d.levels.first { levelView(lv, device: d.name) }
                                 }
                             }
                         }
