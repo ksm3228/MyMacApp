@@ -3,7 +3,7 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
+// MyApp v1.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u"))
         menu.addItem(.separator())
         menu.addItem(memInfo)
-        menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         netItem.menu = menu
         refreshStatus()
 
