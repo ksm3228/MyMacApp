@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIST="$ROOT/dist/MyApp.app"
+rm -rf "$DIST" && mkdir -p "$DIST/Contents/MacOS"
+swiftc -O -parse-as-library -target arm64-apple-macos12 \
+  -framework AppKit "$ROOT"/Sources/*.swift -o "$DIST/Contents/MacOS/MyApp"
+cp "$ROOT/Info.plist" "$DIST/Contents/"
+codesign --force --sign - "$DIST"
+echo "완료: $DIST"
