@@ -3,12 +3,13 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
+// MyApp v1.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var netItem: NSStatusItem!
-    let netInfo = NSMenuItem(title: "확인 중…", action: nil, keyEquivalent: "")
+    var netButton: NSButton!
+    var wifiSwitch: NSSwitch!
     var diskInfo: NSMenuItem!
     var memInfo: NSMenuItem!
     var netTimer: Timer?
@@ -36,14 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         diskInfo = menuItem("디스크 확인 중…", #selector(openStorage), "")
         memInfo = menuItem("메모리 확인 중…", #selector(openActivityMonitor), "")
-        netInfo.target = self
-        netInfo.action = #selector(noop)   // 활성 항목으로 두어 검정 글자로 표시
-
         let menu = NSMenu()
         menu.delegate = self
-        menu.addItem(netInfo)
+        menu.addItem(makeNetRow())
         menu.addItem(.separator())
-        menu.addItem(menuItem("네트워크 설정 열기", #selector(openNetwork), ""))
         menu.addItem(diskInfo)
         menu.addItem(.separator())
         menu.addItem(menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u"))
@@ -56,8 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         location.requestWhenInUseAuthorization()
 
         tickNet()
-        netTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickNet() }
-        netTimer?.tolerance = 0.2
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tickNet() }
+        t.tolerance = 0.2
+        RunLoop.main.add(t, forMode: .common)   // 메뉴가 열려 있어도 갱신
+        netTimer = t
 
         // 자동 업데이트: 실행 10초 뒤 한 번, 이후 10분마다
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.checkUpdate(manual: false) }
@@ -76,11 +75,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func noop() {}
 
+    // "클릭" 표시가 붙은 제목
+    func clickTitle(_ text: String) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: "클릭  ", attributes: [
+            .font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.systemBlue])
+        s.append(NSAttributedString(string: text, attributes: [
+            .font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.labelColor]))
+        return s
+    }
+
+    // 네트워크 줄: [클릭 + 상태 글자]  ……  와이파이 [스위치]
+    func makeNetRow() -> NSMenuItem {
+        let w: CGFloat = 400, h: CGFloat = 30
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        view.autoresizingMask = [.width]
+
+        let sw = NSSwitch()
+        sw.controlSize = .small
+        sw.target = self
+        sw.action = #selector(toggleWifi(_:))
+        let swSize = sw.fittingSize
+        sw.frame = NSRect(x: w - swSize.width - 14, y: (h - swSize.height) / 2,
+                          width: swSize.width, height: swSize.height)
+        sw.autoresizingMask = [.minXMargin]
+
+        let label = NSTextField(labelWithString: "와이파이")
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: sw.frame.minX - label.frame.width - 6,
+                                     y: (h - label.frame.height) / 2)
+        label.autoresizingMask = [.minXMargin]
+
+        let btn = NSButton(title: "", target: self, action: #selector(netRowClicked))
+        btn.isBordered = false
+        btn.alignment = .left
+        (btn.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
+        btn.frame = NSRect(x: 14, y: 3, width: label.frame.minX - 22, height: h - 6)
+        btn.autoresizingMask = [.width]
+        btn.attributedTitle = clickTitle("확인 중…")
+
+        view.addSubview(btn)
+        view.addSubview(label)
+        view.addSubview(sw)
+        netButton = btn
+        wifiSwitch = sw
+
+        let item = NSMenuItem()
+        item.view = view
+        return item
+    }
+
+    @objc func netRowClicked() {
+        netItem.menu?.cancelTracking()
+        openNetwork()
+    }
+
+    @objc func toggleWifi(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        guard let iface = CWWiFiClient.shared().interface() else { return }
+        do {
+            try iface.setPower(on)
+        } catch {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+            p.arguments = ["-setairportpower", iface.interfaceName ?? "en0", on ? "on" : "off"]
+            try? p.run()
+        }
+    }
+
     // 메뉴를 열 때마다 디스크·메모리 갱신
     func menuWillOpen(_ menu: NSMenu) { refreshStatus() }
 
     func refreshStatus() {
-        diskInfo.title = diskText()
+        diskInfo.attributedTitle = clickTitle(diskText())
         memInfo.title = memoryText()
     }
 
@@ -205,7 +273,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastTime = now
 
         netItem.button?.image = render(symbol: symbol, name: name, down: down, up: up)
-        netInfo.title = "\(kind)   ↓\(fmt(down))  ↑\(fmt(up))"
+        netButton?.attributedTitle = clickTitle("\(kind)   ↓\(fmt(down))  ↑\(fmt(up))")
+        wifiSwitch?.isEnabled = wifi != nil
+        wifiSwitch?.state = (wifi?.powerOn() ?? false) ? .on : .off
     }
 
     func render(symbol: String, name: String?, down: Double, up: Double) -> NSImage {
