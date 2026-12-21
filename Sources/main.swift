@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v5.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -569,6 +569,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         auto.target = self
         rightMenu.addItem(auto)
         autoItem = auto
+        let titleItem = NSMenuItem(title: "메뉴바에 '통합제어앱' 표시", action: #selector(toggleBarTitle(_:)), keyEquivalent: "")
+        titleItem.target = self
+        titleItem.state = UserDefaults.standard.bool(forKey: "barShowTitle") ? .on : .off
+        rightMenu.addItem(titleItem)
         rightMenu.addItem(.separator())
         rightMenu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
@@ -669,6 +673,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? fm.removeItem(at: launchAgentURL)
         }
         autoItem?.state = on ? .on : .off
+    }
+
+    @objc func toggleBarTitle(_ sender: NSMenuItem) {
+        let on = sender.state != .on
+        UserDefaults.standard.set(on, forKey: "barShowTitle")
+        sender.state = on ? .on : .off
+        tickNet()
     }
 
     @objc func toggleAutoLaunch(_ sender: NSMenuItem) {
@@ -1057,31 +1068,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 메뉴바에 보여 줄 대표 항목
     func updateBarIcon(mode: String, symbol: String, name: String?, down: Double, up: Double) {
-        let img: NSImage
+        // 대표 표시의 아이콘과 글자
+        let pair: (String, String)
         switch mode {
         case "storage":
-            img = renderSimple(symbol: "internaldrive",
-                               text: String(format: "%.0fGB 남음", stats.diskTotal - stats.diskUsed))
+            pair = ("internaldrive", String(format: "%.0fGB 남음", stats.diskTotal - stats.diskUsed))
         case "battery":
-            img = stats.hasBattery
-                ? renderSimple(symbol: stats.batCharging ? "battery.100.bolt" : batteryGlyph(stats.batPct),
-                               text: "\(stats.batPct)%")
-                : renderSimple(symbol: "powerplug", text: "전원")
+            pair = stats.hasBattery
+                ? (stats.batCharging ? "battery.100.bolt" : batteryGlyph(stats.batPct), "\(stats.batPct)%")
+                : ("powerplug", "전원")
         case "memory":
-            img = renderSimple(symbol: "memorychip",
-                               text: stats.memFreePct.map { "여유 \($0)%" } ?? String(format: "%.1fGB", stats.memUsed))
+            pair = ("memorychip", stats.memFreePct.map { "여유 \($0)%" } ?? String(format: "%.1fGB", stats.memUsed))
         case "bluetooth":
             if let d = stats.btDevices.first(where: { !$0.levels.isEmpty }) {
-                let low = d.levels.map(\.pct).min() ?? 0
-                img = renderSimple(symbol: d.symbol, text: "\(low)%")
+                pair = (d.symbol, "\(d.levels.map(\.pct).min() ?? 0)%")
             } else {
-                img = renderSimple(symbol: "dot.radiowaves.left.and.right",
-                                   text: stats.btDevices.isEmpty ? "없음" : "\(stats.btDevices.count)대")
+                pair = ("dot.radiowaves.left.and.right", stats.btDevices.isEmpty ? "없음" : "\(stats.btDevices.count)대")
             }
         default:
+            pair = (symbol, "↓\(fmt(down)) ↑\(fmt(up))")
+        }
+        let img: NSImage
+        if UserDefaults.standard.bool(forKey: "barShowTitle") {
+            img = renderTwoLine(title: "통합제어앱", symbol: pair.0, text: pair.1)
+        } else if mode == "network" || !["storage", "battery", "memory", "bluetooth"].contains(mode) {
             img = render(symbol: symbol, name: name, down: down, up: up)
+        } else {
+            img = renderSimple(symbol: pair.0, text: pair.1)
         }
         netItem.button?.image = img
+    }
+
+    // 두 줄: 윗줄 앱 이름, 아랫줄 아이콘 + 글자
+    func renderTwoLine(title: String, symbol: String, text: String) -> NSImage {
+        let topAttr: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.black]
+        let botAttr: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.black]
+        let ts = (title as NSString).size(withAttributes: topAttr)
+        let bs = (text as NSString).size(withAttributes: botAttr)
+        let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+        let iconW: CGFloat = sym == nil ? 0 : 12, gap: CGFloat = sym == nil ? 0 : 2, h: CGFloat = 22
+        let bottomW = iconW + gap + bs.width
+        let w = ceil(max(ts.width, bottomW)) + 2
+        let img = NSImage(size: NSSize(width: w, height: h), flipped: false) { _ in
+            (title as NSString).draw(at: NSPoint(x: (w - ts.width) / 2, y: 11), withAttributes: topAttr)
+            var x = (w - bottomW) / 2
+            if let sym {
+                let sz = sym.size
+                sym.draw(in: NSRect(x: x + (iconW - sz.width) / 2, y: (11 - sz.height) / 2, width: sz.width, height: sz.height))
+                x += iconW + gap
+            }
+            (text as NSString).draw(at: NSPoint(x: x, y: 0), withAttributes: botAttr)
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     func renderSimple(symbol: String, text: String) -> NSImage {
