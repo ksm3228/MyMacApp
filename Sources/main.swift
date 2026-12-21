@@ -4,7 +4,7 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v2.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -158,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if renameIfNeeded() {
+            NSApp.terminate(nil)
+            return
+        }
         stats.version = currentVersion
 
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -202,6 +206,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             self?.checkUpdate(manual: false)
         }
+    }
+
+    // MARK: - 앱 이름 바꾸기 (MyApp.app → 통합제어앱.app)
+
+    func renameIfNeeded() -> Bool {
+        let path = Bundle.main.bundlePath
+        guard (path as NSString).lastPathComponent == "MyApp.app",
+              !path.contains("/AppTranslocation/") else { return false }
+        let target = ((path as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent("통합제어앱.app")
+        let fm = FileManager.default
+        if fm.fileExists(atPath: target) { try? fm.removeItem(atPath: target) }
+        do { try fm.moveItem(atPath: path, toPath: target) } catch { return false }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; open \"\(target)\""]
+        do { try p.run() } catch { return false }
+        return true
     }
 
     // MARK: - 아이콘 클릭
