@@ -6,8 +6,9 @@ import CoreLocation
 import SystemConfiguration
 import IOKit
 import IOKit.ps
+import ServiceManagement
 
-// MyApp v2.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -363,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var rightMenu: NSMenu!
     var btLoading = false
     var outsideMonitor: Any?
+    var autoItem: NSMenuItem?
     var btTick = 0
 
     let location = CLLocationManager()
@@ -415,10 +417,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let upd = NSMenuItem(title: "업데이트 확인", action: #selector(checkUpdateManual), keyEquivalent: "")
         upd.target = self
         rightMenu.addItem(upd)
+        let auto = NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleAutoLaunch(_:)), keyEquivalent: "")
+        auto.target = self
+        rightMenu.addItem(auto)
+        autoItem = auto
         rightMenu.addItem(.separator())
         rightMenu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         location.requestWhenInUseAuthorization()
+
+        // 로그인 시 자동 실행: 처음엔 켬, 이후 사용자가 고른 값 유지
+        if UserDefaults.standard.object(forKey: "autoLaunch") == nil {
+            UserDefaults.standard.set(true, forKey: "autoLaunch")
+        }
+        applyAutoLaunch(UserDefaults.standard.bool(forKey: "autoLaunch"))
 
         refreshStatus()
         tickNet()
@@ -472,6 +484,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             startOutsideMonitor()
         }
+    }
+
+    // MARK: - 로그인 시 자동 실행
+
+    var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/io.github.ksm3228.myapp.plist")
+    }
+
+    func applyAutoLaunch(_ on: Bool) {
+        var done = false
+        if #available(macOS 13.0, *) {
+            do {
+                if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                done = true
+            } catch {
+                done = false
+            }
+        }
+        // 예비 방법: LaunchAgent 파일
+        let fm = FileManager.default
+        if on && !done {
+            let plist: [String: Any] = [
+                "Label": "io.github.ksm3228.myapp",
+                "ProgramArguments": ["/usr/bin/open", Bundle.main.bundlePath],
+                "RunAtLoad": true
+            ]
+            try? fm.createDirectory(at: launchAgentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            (plist as NSDictionary).write(to: launchAgentURL, atomically: true)
+        } else if !on || done {
+            try? fm.removeItem(at: launchAgentURL)
+        }
+        autoItem?.state = on ? .on : .off
+    }
+
+    @objc func toggleAutoLaunch(_ sender: NSMenuItem) {
+        let on = sender.state != .on
+        UserDefaults.standard.set(on, forKey: "autoLaunch")
+        applyAutoLaunch(on)
     }
 
     // 다른 앱·다른 메뉴바 아이콘을 누르면 패널 닫기

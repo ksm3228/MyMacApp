@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist/MyApp.app"
 rm -rf "$DIST" && mkdir -p "$DIST/Contents/MacOS"
 swiftc -O -parse-as-library -target arm64-apple-macos12 \
-  -framework AppKit -framework SwiftUI -framework IOKit -framework CoreWLAN -framework CoreLocation -framework SystemConfiguration "$ROOT"/Sources/*.swift -o "$DIST/Contents/MacOS/MyApp"
+  -framework AppKit -framework SwiftUI -framework IOKit -framework ServiceManagement -framework CoreWLAN -framework CoreLocation -framework SystemConfiguration "$ROOT"/Sources/*.swift -o "$DIST/Contents/MacOS/MyApp"
 cp "$ROOT/Info.plist" "$DIST/Contents/"
 if [ -f "$ROOT/assets/icon.png" ]; then
   mkdir -p "$DIST/Contents/Resources"
