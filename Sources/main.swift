@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v2.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v3.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -686,6 +686,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return result
     }
 
+    // `pmset -g accps` 결과에서 이름이 있는 액세서리 배터리 읽기 (예: "-Flip Folio (id=…)  30%;")
+    static func pmsetAccessoryLevels() -> [String: Int] {
+        var result: [String: Int] = [:]
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        p.arguments = ["-g", "accps"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return result }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard let text = String(data: data, encoding: .utf8),
+              let re = try? NSRegularExpression(pattern: #"^\s*-(.+?)\s*\(id=-?\d+\)\s+(\d+)%"#,
+                                                options: [.anchorsMatchLines]) else { return result }
+        for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let nr = Range(m.range(at: 1), in: text), let pr = Range(m.range(at: 2), in: text),
+                  let pct = Int(text[pr]) else { continue }
+            let name = text[nr].trimmingCharacters(in: .whitespaces)
+            if name.isEmpty || name.hasPrefix("InternalBattery") { continue }
+            result[name] = pct
+        }
+        return result
+    }
+
     // 입력 장치(키보드·마우스 등)가 IORegistry에 알려 주는 배터리 % (이름 → %)
     static func hidBatteryLevels() -> [String: Int] {
         var result: [String: Int] = [:]
@@ -712,7 +737,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let first = arr.first,
               let connected = first["device_connected"] as? [[String: Any]] else { return [] }
         let hidBattery = hidBatteryLevels()
-        let accessories = accessoryBatteryLevels()
+        var accessories = accessoryBatteryLevels()
+        for (k, v) in pmsetAccessoryLevels() where accessories[k] == nil { accessories[k] = [BTLevel(label: "", pct: v)] }
         func fuzzy<T>(_ dict: [String: T], _ name: String) -> T? {
             let n = name.lowercased()
             return dict.first(where: { $0.key.lowercased().contains(n) || n.contains($0.key.lowercased()) })?.value
