@@ -1,22 +1,146 @@
 import AppKit
+import SwiftUI
 import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 메뉴에 디스크·메모리 상태, 자동 업데이트
+// MyApp v2.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+
+// MARK: - 패널 데이터
+
+final class Stats: ObservableObject {
+    @Published var symbol = "wifi"
+    @Published var name = "확인 중…"
+    @Published var kind = ""
+    @Published var down = "0 KB/s"
+    @Published var up = "0 KB/s"
+    @Published var wifiAvailable = false
+    @Published var wifiOn = false
+    @Published var diskUsed = 0.0
+    @Published var diskTotal = 0.0
+    @Published var memUsed = 0.0
+    @Published var memTotal = 0.0
+    @Published var memFreePct: Int? = nil
+    @Published var version = ""
+}
+
+struct PanelActions {
+    var setWifi: (Bool) -> Void
+    var openNetwork: () -> Void
+    var openStorage: () -> Void
+    var openActivityMonitor: () -> Void
+    var checkUpdate: () -> Void
+    var quit: () -> Void
+}
+
+// MARK: - 패널 화면
+
+struct PanelView: View {
+    @ObservedObject var s: Stats
+    let actions: PanelActions
+
+    var memColor: Color {
+        guard let p = s.memFreePct else { return .secondary }
+        if p < 20 { return .red }
+        if p < 45 { return .orange }
+        return .secondary
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // 제목줄
+            HStack(alignment: .firstTextBaseline) {
+                Text("MyApp 네트워크").font(.system(size: 17, weight: .bold))
+                Spacer()
+                Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
+            }
+
+            // 네트워크
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("네트워크").font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Text("와이파이").font(.system(size: 14)).foregroundColor(.secondary)
+                    Toggle("", isOn: Binding(get: { s.wifiOn }, set: { actions.setWifi($0) }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .disabled(!s.wifiAvailable)
+                    Button("설정…") { actions.openNetwork() }
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: s.symbol)
+                        .font(.system(size: 20))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 26)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                        Text(s.kind).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("↓ \(s.down)").font(.system(size: 14).monospacedDigit())
+                        Text("↑ \(s.up)").font(.system(size: 14).monospacedDigit()).foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+            }
+
+            Divider()
+
+            // 저장 공간
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("저장 공간").font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Button("설정…") { actions.openStorage() }
+                }
+                ProgressView(value: s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0)
+                    .progressViewStyle(.linear)
+                Text(String(format: "Macintosh HD  ·  사용 %.0f GB / %.0f GB  ·  남은 %.0f GB",
+                            s.diskUsed, s.diskTotal, s.diskTotal - s.diskUsed))
+                    .font(.system(size: 14))
+            }
+
+            Divider()
+
+            // 상태줄
+            HStack(spacing: 8) {
+                Button(action: actions.openActivityMonitor) {
+                    HStack(spacing: 0) {
+                        Text(String(format: "메모리 %.1f / %.0f GB", s.memUsed, s.memTotal))
+                            .foregroundColor(.secondary)
+                        if let p = s.memFreePct {
+                            Text("  ·  ").foregroundColor(.secondary)
+                            Text("여유 \(p)%").foregroundColor(memColor)
+                        }
+                    }
+                    .font(.system(size: 13))
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Button("업데이트 확인") { actions.checkUpdate() }
+                Button("종료") { actions.quit() }
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
+    }
+}
+
+// MARK: - 앱
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     var netItem: NSStatusItem!
-    var netButton: NSButton!
-    var wifiSwitch: NSSwitch!
-    var diskInfo: NSMenuItem!
-    var memInfo: NSMenuItem!
     var netTimer: Timer?
     var updateTimer: Timer?
     var updating = false
     let releaseAPI = URL(string: "https://api.github.com/repos/ksm3228/MyMacApp/releases/latest")!
     let assetName = "MyApp-macOS-arm64.zip"
+
+    let stats = Stats()
+    let popover = NSPopover()
+    var rightMenu: NSMenu!
 
     let location = CLLocationManager()
     let store = SCDynamicStoreCreate(nil, "MyApp" as CFString, nil, nil)
@@ -34,28 +158,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        stats.version = currentVersion
+
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        diskInfo = menuItem("디스크 확인 중…", #selector(openStorage), "")
-        memInfo = menuItem("메모리 확인 중…", #selector(openActivityMonitor), "")
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.addItem(makeNetRow())
-        menu.addItem(.separator())
-        menu.addItem(diskInfo)
-        menu.addItem(.separator())
-        menu.addItem(menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u"))
-        menu.addItem(.separator())
-        menu.addItem(memInfo)
-        menu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        netItem.menu = menu
-        refreshStatus()
+        netItem.button?.target = self
+        netItem.button?.action = #selector(statusClicked(_:))
+        netItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        // 패널
+        let actions = PanelActions(
+            setWifi: { [weak self] on in self?.setWifi(on) },
+            openNetwork: { [weak self] in self?.popover.performClose(nil); self?.openNetwork() },
+            openStorage: { [weak self] in self?.popover.performClose(nil); self?.openStorage() },
+            openActivityMonitor: { [weak self] in self?.popover.performClose(nil); self?.openActivityMonitor() },
+            checkUpdate: { [weak self] in self?.popover.performClose(nil); self?.checkUpdate(manual: true) },
+            quit: { NSApp.terminate(nil) }
+        )
+        let host = NSHostingController(rootView: PanelView(s: stats, actions: actions))
+        popover.contentViewController = host
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentSize = host.view.fittingSize
+
+        // 오른쪽 클릭 메뉴
+        rightMenu = NSMenu()
+        let upd = NSMenuItem(title: "업데이트 확인", action: #selector(checkUpdateManual), keyEquivalent: "")
+        upd.target = self
+        rightMenu.addItem(upd)
+        rightMenu.addItem(.separator())
+        rightMenu.addItem(NSMenuItem(title: "종료  v\(currentVersion)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         location.requestWhenInUseAuthorization()
 
+        refreshStatus()
         tickNet()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tickNet() }
         t.tolerance = 0.2
-        RunLoop.main.add(t, forMode: .common)   // 메뉴가 열려 있어도 갱신
+        RunLoop.main.add(t, forMode: .common)
         netTimer = t
 
         // 자동 업데이트: 실행 10초 뒤 한 번, 이후 10분마다
@@ -65,74 +204,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: - 메뉴
+    // MARK: - 아이콘 클릭
 
-    func menuItem(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.target = self
-        return item
+    @objc func statusClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            popover.performClose(nil)
+            netItem.menu = rightMenu
+            netItem.button?.performClick(nil)
+            netItem.menu = nil
+            return
+        }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            refreshStatus()
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        }
     }
 
-    @objc func noop() {}
-
-    // "클릭" 표시가 붙은 제목
-    func clickTitle(_ text: String) -> NSAttributedString {
-        let s = NSMutableAttributedString(string: "클릭  ", attributes: [
-            .font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.systemBlue])
-        s.append(NSAttributedString(string: text, attributes: [
-            .font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.labelColor]))
-        return s
-    }
-
-    // 네트워크 줄: [클릭 + 상태 글자]  ……  와이파이 [스위치]
-    func makeNetRow() -> NSMenuItem {
-        let w: CGFloat = 400, h: CGFloat = 30
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        view.autoresizingMask = [.width]
-
-        let sw = NSSwitch()
-        sw.controlSize = .small
-        sw.target = self
-        sw.action = #selector(toggleWifi(_:))
-        let swSize = sw.fittingSize
-        sw.frame = NSRect(x: w - swSize.width - 14, y: (h - swSize.height) / 2,
-                          width: swSize.width, height: swSize.height)
-        sw.autoresizingMask = [.minXMargin]
-
-        let label = NSTextField(labelWithString: "와이파이")
-        label.font = .systemFont(ofSize: 11)
-        label.textColor = .secondaryLabelColor
-        label.sizeToFit()
-        label.frame.origin = NSPoint(x: sw.frame.minX - label.frame.width - 6,
-                                     y: (h - label.frame.height) / 2)
-        label.autoresizingMask = [.minXMargin]
-
-        let btn = NSButton(title: "", target: self, action: #selector(netRowClicked))
-        btn.isBordered = false
-        btn.alignment = .left
-        (btn.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
-        btn.frame = NSRect(x: 14, y: 3, width: label.frame.minX - 22, height: h - 6)
-        btn.autoresizingMask = [.width]
-        btn.attributedTitle = clickTitle("확인 중…")
-
-        view.addSubview(btn)
-        view.addSubview(label)
-        view.addSubview(sw)
-        netButton = btn
-        wifiSwitch = sw
-
-        let item = NSMenuItem()
-        item.view = view
-        return item
-    }
-
-    @objc func netRowClicked() {
-        netItem.menu?.cancelTracking()
-        openNetwork()
-    }
-
-    @objc func toggleWifi(_ sender: NSSwitch) {
-        let on = sender.state == .on
+    func setWifi(_ on: Bool) {
         guard let iface = CWWiFiClient.shared().interface() else { return }
         do {
             try iface.setPower(on)
@@ -142,61 +233,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             p.arguments = ["-setairportpower", iface.interfaceName ?? "en0", on ? "on" : "off"]
             try? p.run()
         }
+        stats.wifiOn = on
     }
 
-    // 메뉴를 열 때마다 디스크·메모리 갱신
-    func menuWillOpen(_ menu: NSMenu) { refreshStatus() }
+    // MARK: - 디스크·메모리
 
     func refreshStatus() {
-        diskInfo.attributedTitle = clickTitle(diskText())
-        memInfo.title = memoryText()
-    }
-
-    // MARK: - 디스크
-
-    func diskText() -> String {
         let root = URL(fileURLWithPath: "/")
-        guard let v = try? root.resourceValues(forKeys: [
-                .volumeAvailableCapacityForImportantUsageKey,
-                .volumeTotalCapacityKey
-              ]),
-              let free = v.volumeAvailableCapacityForImportantUsage,
-              let total = v.volumeTotalCapacity else {
-            return "디스크 용량을 읽지 못했습니다"
+        if let v = try? root.resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
+           let free = v.volumeAvailableCapacityForImportantUsage,
+           let total = v.volumeTotalCapacity {
+            stats.diskTotal = Double(total) / 1_000_000_000
+            stats.diskUsed = stats.diskTotal - Double(free) / 1_000_000_000
         }
-        let freeGB = Double(free) / 1_000_000_000
-        let totalGB = Double(total) / 1_000_000_000
-        return String(format: "디스크  사용 %.0f GB / 전체 %.0f GB · 남은 %.0f GB",
-                      totalGB - freeGB, totalGB, freeGB)
+
+        var vm = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &vm) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        let gib = 1_073_741_824.0
+        stats.memTotal = Double(ProcessInfo.processInfo.physicalMemory) / gib
+        if kr == KERN_SUCCESS {
+            let pages = Double(vm.internal_page_count) - Double(vm.purgeable_count)
+                      + Double(vm.wire_count) + Double(vm.compressor_page_count)
+            stats.memUsed = pages * Double(vm_kernel_page_size) / gib
+        }
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        stats.memFreePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? Int(level) : nil
     }
 
     @objc func openStorage() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
             NSWorkspace.shared.open(url)
         }
-    }
-
-    // MARK: - 메모리
-
-    func memoryText() -> String {
-        var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &stats) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
-            }
-        }
-        let gib = 1_073_741_824.0
-        let total = Double(ProcessInfo.processInfo.physicalMemory) / gib
-        guard kr == KERN_SUCCESS else { return "메모리 정보를 읽지 못했습니다" }
-        let page = Double(vm_kernel_page_size)
-        let usedPages = Double(stats.internal_page_count) - Double(stats.purgeable_count)
-                      + Double(stats.wire_count) + Double(stats.compressor_page_count)
-        let used = usedPages * page / gib
-        var level: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        let freePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? " · 여유 \(level)%" : ""
-        return String(format: "메모리  사용 %.1f GB / 전체 %.0f GB", used, total) + freePct
     }
 
     @objc func openActivityMonitor() {
@@ -273,9 +347,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastTime = now
 
         netItem.button?.image = render(symbol: symbol, name: name, down: down, up: up)
-        netButton?.attributedTitle = clickTitle("\(kind)   ↓\(fmt(down))  ↑\(fmt(up))")
-        wifiSwitch?.isEnabled = wifi != nil
-        wifiSwitch?.state = (wifi?.powerOn() ?? false) ? .on : .off
+
+        stats.symbol = symbol
+        stats.name = iface == nil ? "연결 없음" : (symbol == "wifi" ? (wifi?.ssid() ?? "Wi-Fi") : "유선 네트워크")
+        stats.kind = iface == nil ? "인터넷에 연결되어 있지 않습니다" : (symbol == "wifi" ? "Wi-Fi · \(iface!)" : "유선 · \(iface!)")
+        stats.down = fmt(down)
+        stats.up = fmt(up)
+        stats.wifiAvailable = wifi != nil
+        stats.wifiOn = wifi?.powerOn() ?? false
+        if popover.isShown { refreshStatus() }
     }
 
     func render(symbol: String, name: String?, down: Double, up: Double) -> NSImage {
