@@ -3,8 +3,10 @@ import SwiftUI
 import CoreWLAN
 import CoreLocation
 import SystemConfiguration
+import IOKit
+import IOKit.ps
 
-// MyApp v2.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v2.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -22,6 +24,22 @@ final class Stats: ObservableObject {
     @Published var memTotal = 0.0
     @Published var memFreePct: Int? = nil
     @Published var version = ""
+    @Published var btDevices: [BTDevice] = []
+    @Published var btLoaded = false
+    @Published var hasBattery = false
+    @Published var batPct = 0
+    @Published var batCharging = false
+    @Published var batOnAC = false
+    @Published var batTime = ""
+    @Published var batCycles: Int? = nil
+    @Published var batHealth: Int? = nil
+}
+
+struct BTDevice: Identifiable {
+    let id: String
+    let name: String
+    let symbol: String
+    let battery: String
 }
 
 struct PanelActions {
@@ -29,6 +47,8 @@ struct PanelActions {
     var openNetwork: () -> Void
     var openStorage: () -> Void
     var openActivityMonitor: () -> Void
+    var openBluetooth: () -> Void
+    var openBattery: () -> Void
     var checkUpdate: () -> Void
     var quit: () -> Void
 }
@@ -44,6 +64,31 @@ struct PanelView: View {
         if p < 20 { return .red }
         if p < 45 { return .orange }
         return .secondary
+    }
+
+    func header(_ title: String, _ action: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title).font(.system(size: 15, weight: .semibold))
+            Spacer()
+            Button("설정…", action: action)
+        }
+    }
+
+    var batSymbol: String {
+        if s.batCharging { return "battery.100.bolt" }
+        switch s.batPct {
+        case 88...: return "battery.100"
+        case 63...: return "battery.75"
+        case 38...: return "battery.50"
+        case 13...: return "battery.25"
+        default: return "battery.0"
+        }
+    }
+
+    var batState: String {
+        if s.batCharging { return "충전 중" }
+        if s.batOnAC { return "전원 연결됨" }
+        return "배터리 사용 중"
     }
 
     var body: some View {
@@ -103,6 +148,69 @@ struct PanelView: View {
 
             Divider()
 
+            // 블루투스
+            VStack(alignment: .leading, spacing: 10) {
+                header("블루투스", actions.openBluetooth)
+                if !s.btLoaded {
+                    Text("확인 중…").font(.system(size: 14)).foregroundColor(.secondary)
+                } else if s.btDevices.isEmpty {
+                    Text("연결된 기기 없음").font(.system(size: 14)).foregroundColor(.secondary)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(s.btDevices) { d in
+                            HStack(spacing: 12) {
+                                Image(systemName: d.symbol)
+                                    .font(.system(size: 16))
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 26)
+                                Text(d.name).font(.system(size: 14)).lineLimit(1)
+                                Spacer()
+                                Text(d.battery).font(.system(size: 13).monospacedDigit()).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                }
+            }
+
+            Divider()
+
+            // 배터리
+            VStack(alignment: .leading, spacing: 10) {
+                header("배터리", actions.openBattery)
+                if !s.hasBattery {
+                    Text("내장 배터리 없음").font(.system(size: 14)).foregroundColor(.secondary)
+                } else {
+                    HStack(spacing: 12) {
+                        Image(systemName: batSymbol)
+                            .font(.system(size: 20))
+                            .foregroundColor(s.batPct <= 20 && !s.batOnAC ? .red : .accentColor)
+                            .frame(width: 26)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(s.batPct)%  ·  \(batState)").font(.system(size: 15, weight: .medium))
+                            if !s.batTime.isEmpty {
+                                Text(s.batTime).font(.system(size: 12)).foregroundColor(.secondary)
+                            }
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 3) {
+                            if let h = s.batHealth {
+                                Text("최대 용량 \(h)%").font(.system(size: 13))
+                                    .foregroundColor(h < 80 ? .orange : .primary)
+                            }
+                            if let c = s.batCycles {
+                                Text("충전 횟수 \(c)회").font(.system(size: 13)).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                }
+            }
+
+            Divider()
+
             // 상태줄
             HStack(spacing: 8) {
                 Button(action: actions.openActivityMonitor) {
@@ -141,6 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let stats = Stats()
     let popover = NSPopover()
     var rightMenu: NSMenu!
+    var btLoading = false
+    var btTick = 0
 
     let location = CLLocationManager()
     let store = SCDynamicStoreCreate(nil, "MyApp" as CFString, nil, nil)
@@ -175,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openNetwork: { [weak self] in self?.popover.performClose(nil); self?.openNetwork() },
             openStorage: { [weak self] in self?.popover.performClose(nil); self?.openStorage() },
             openActivityMonitor: { [weak self] in self?.popover.performClose(nil); self?.openActivityMonitor() },
+            openBluetooth: { [weak self] in self?.popover.performClose(nil); self?.openPane("com.apple.BluetoothSettings") },
+            openBattery: { [weak self] in self?.popover.performClose(nil); self?.openPane("com.apple.Battery-Settings.extension") },
             checkUpdate: { [weak self] in self?.popover.performClose(nil); self?.checkUpdate(manual: true) },
             quit: { NSApp.terminate(nil) }
         )
@@ -183,6 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.contentSize = host.view.fittingSize
+        if #available(macOS 13.0, *) { host.sizingOptions = [.preferredContentSize] }
 
         // 오른쪽 클릭 메뉴
         rightMenu = NSMenu()
@@ -241,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
         } else {
             refreshStatus()
+            loadBluetooth()
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
@@ -288,6 +402,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.size
         stats.memFreePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? Int(level) : nil
+        refreshBattery()
+    }
+
+    func openPane(_ id: String) {
+        if let url = URL(string: "x-apple.systempreferences:\(id)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - 배터리
+
+    func hm(_ minutes: Int) -> String {
+        minutes >= 60 ? "\(minutes / 60)시간 \(minutes % 60)분" : "\(minutes)분"
+    }
+
+    func refreshBattery() {
+        var found = false
+        if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
+            for ps in list {
+                guard let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+                      (d[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType else { continue }
+                found = true
+                let cur = d[kIOPSCurrentCapacityKey] as? Int ?? 0
+                let mx = d[kIOPSMaxCapacityKey] as? Int ?? 100
+                stats.batPct = mx > 0 ? min(100, cur * 100 / mx) : cur
+                let ac = (d[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+                let charging = d[kIOPSIsChargingKey] as? Bool ?? false
+                stats.batOnAC = ac
+                stats.batCharging = charging
+                let tte = d[kIOPSTimeToEmptyKey] as? Int ?? -1
+                let ttf = d[kIOPSTimeToFullChargeKey] as? Int ?? -1
+                if charging && ttf > 0 {
+                    stats.batTime = "완충까지 약 \(hm(ttf))"
+                } else if !ac && tte > 0 {
+                    stats.batTime = "약 \(hm(tte)) 남음"
+                } else {
+                    stats.batTime = ""
+                }
+            }
+        }
+        stats.hasBattery = found
+
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        if svc != 0 {
+            defer { IOObjectRelease(svc) }
+            func prop(_ key: String) -> Int? {
+                (IORegistryEntryCreateCFProperty(svc, key as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? NSNumber)?.intValue
+            }
+            stats.batCycles = prop("CycleCount")
+            if let raw = prop("AppleRawMaxCapacity"), let design = prop("DesignCapacity"), design > 0 {
+                stats.batHealth = min(100, raw * 100 / design)
+            }
+        }
+    }
+
+    // MARK: - 블루투스
+
+    func loadBluetooth() {
+        guard !btLoading else { return }
+        btLoading = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var list: [BTDevice] = []
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+            p.arguments = ["SPBluetoothDataType", "-json"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                list = AppDelegate.parseBluetooth(data)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.stats.btDevices = list
+                self.stats.btLoaded = true
+                self.btLoading = false
+            }
+        }
+    }
+
+    static func parseBluetooth(_ data: Data) -> [BTDevice] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = root["SPBluetoothDataType"] as? [[String: Any]],
+              let first = arr.first,
+              let connected = first["device_connected"] as? [[String: Any]] else { return [] }
+        var out: [BTDevice] = []
+        for entry in connected {
+            for (name, value) in entry {
+                guard let info = value as? [String: Any] else { continue }
+                let minor = (info["device_minorType"] as? String ?? "").lowercased()
+                let symbol: String
+                if minor.contains("head") { symbol = "headphones" }
+                else if minor.contains("keyboard") { symbol = "keyboard" }
+                else if minor.contains("mouse") { symbol = "magicmouse" }
+                else if minor.contains("trackpad") { symbol = "hand.point.up.left" }
+                else if minor.contains("speaker") { symbol = "hifispeaker" }
+                else if minor.contains("game") { symbol = "gamecontroller" }
+                else { symbol = "dot.radiowaves.left.and.right" }
+                var parts: [String] = []
+                if let v = info["device_batteryLevelMain"] as? String { parts.append(v) }
+                if let v = info["device_batteryLevelLeft"] as? String { parts.append("왼쪽 \(v)") }
+                if let v = info["device_batteryLevelRight"] as? String { parts.append("오른쪽 \(v)") }
+                if let v = info["device_batteryLevelCase"] as? String { parts.append("케이스 \(v)") }
+                let id = info["device_address"] as? String ?? name
+                out.append(BTDevice(id: id, name: name, symbol: symbol, battery: parts.joined(separator: " · ")))
+            }
+        }
+        return out.sorted { $0.name < $1.name }
     }
 
     @objc func openStorage() {
@@ -378,7 +604,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stats.up = fmt(up)
         stats.wifiAvailable = wifi != nil
         stats.wifiOn = wifi?.powerOn() ?? false
-        if popover.isShown { refreshStatus() }
+        if popover.isShown {
+            refreshStatus()
+            btTick += 1
+            if btTick % 30 == 0 { loadBluetooth() }
+        }
     }
 
     func render(symbol: String, name: String?, down: Double, up: Double) -> NSImage {
