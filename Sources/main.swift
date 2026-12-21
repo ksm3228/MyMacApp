@@ -3,13 +3,17 @@ import CoreWLAN
 import CoreLocation
 import SystemConfiguration
 
-// MyApp v1.3 — 메뉴바: 네트워크(이름·다운/업로드 속도)
+// MyApp v1.4 — 메뉴바: 네트워크(이름·다운/업로드 속도) + 자동 업데이트
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var netItem: NSStatusItem!
     let netInfo = NSMenuItem(title: "확인 중…", action: nil, keyEquivalent: "")
     var netTimer: Timer?
+    var updateTimer: Timer?
+    var updating = false
+    let releaseAPI = URL(string: "https://api.github.com/repos/ksm3228/MyMacApp/releases/latest")!
+    let assetName = "MyApp-macOS-arm64.zip"
 
     let location = CLLocationManager()
     let store = SCDynamicStoreCreate(nil, "MyApp" as CFString, nil, nil)
@@ -29,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         netItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         netItem.menu = makeMenu(info: netInfo, extra: [
-            menuItem("네트워크 설정 열기", #selector(openNetwork), "")
+            menuItem("네트워크 설정 열기", #selector(openNetwork), ""),
+            NSMenuItem.separator(),
+            menuItem("업데이트 확인 (현재 v\(currentVersion))", #selector(checkUpdateManual), "u")
         ])
 
         location.requestWhenInUseAuthorization()
@@ -37,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tickNet()
         netTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickNet() }
         netTimer?.tolerance = 0.2
+
+        // 자동 업데이트: 실행 10초 뒤 한 번, 이후 10분마다
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.checkUpdate(manual: false) }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            self?.checkUpdate(manual: false)
+        }
     }
 
     // MARK: - 메뉴
@@ -165,5 +177,119 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         img.isTemplate = true
         return img
+    }
+
+    // MARK: - 자동 업데이트
+
+    var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    func isNewer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }
+        let y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let p = i < x.count ? x[i] : 0
+            let q = i < y.count ? y[i] : 0
+            if p != q { return p > q }
+        }
+        return false
+    }
+
+    func alert(_ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "MyApp"
+        a.informativeText = text
+        a.runModal()
+    }
+
+    @objc func checkUpdateManual() { checkUpdate(manual: true) }
+
+    func checkUpdate(manual: Bool) {
+        guard !updating else { return }
+        var req = URLRequest(url: releaseAPI)
+        req.setValue("MyApp", forHTTPHeaderField: "User-Agent")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 20
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async { self?.handleRelease(data: data, manual: manual) }
+        }.resume()
+    }
+
+    func handleRelease(data: Data?, manual: Bool) {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = json["tag_name"] as? String,
+              let assets = json["assets"] as? [[String: Any]],
+              let urlStr = assets.first(where: { ($0["name"] as? String) == assetName })?["browser_download_url"] as? String,
+              let url = URL(string: urlStr) else {
+            if manual { alert("업데이트 정보를 가져오지 못했습니다. 네트워크를 확인해 주세요.") }
+            return
+        }
+        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard isNewer(latest, than: currentVersion) else {
+            if manual { alert("최신 버전입니다 (v\(currentVersion)).") }
+            return
+        }
+        install(from: url, manual: manual)
+    }
+
+    func install(from url: URL, manual: Bool) {
+        let appPath = Bundle.main.bundlePath
+        if appPath.contains("/AppTranslocation/") {
+            if manual { alert("앱을 응용 프로그램 폴더로 옮긴 뒤 다시 실행해 주세요.") }
+            return
+        }
+        updating = true
+        URLSession.shared.downloadTask(with: url) { [weak self] tmp, _, _ in
+            let fm = FileManager.default
+            let dir = fm.temporaryDirectory.appendingPathComponent("MyAppUpdate-\(UUID().uuidString)")
+            let zip = dir.appendingPathComponent("app.zip")
+            let newApp = dir.appendingPathComponent("MyApp.app")
+            var ok = false
+            if let tmp {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: tmp, to: zip)) != nil {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                    p.arguments = ["-x", "-k", zip.path, dir.path]
+                    if (try? p.run()) != nil {
+                        p.waitUntilExit()
+                        ok = p.terminationStatus == 0 && fm.fileExists(atPath: newApp.path)
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if ok {
+                    self.relaunch(newApp: newApp.path, appPath: appPath, tempDir: dir.path)
+                } else {
+                    self.updating = false
+                    if manual { self.alert("업데이트 파일을 내려받지 못했습니다.") }
+                }
+            }
+        }.resume()
+    }
+
+    func relaunch(newApp: String, appPath: String, tempDir: String) {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let script = """
+        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
+        rm -rf "\(appPath)"
+        ditto "\(newApp)" "\(appPath)"
+        xattr -dr com.apple.quarantine "\(appPath)" 2>/dev/null
+        open "\(appPath)"
+        rm -rf "\(tempDir)"
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script]
+        do {
+            try p.run()
+            NSApp.terminate(nil)
+        } catch {
+            updating = false
+        }
     }
 }
