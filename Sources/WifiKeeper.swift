@@ -2,16 +2,31 @@ import Foundation
 import AppKit
 import SwiftUI
 import CoreWLAN
+import SystemConfiguration
 
-// 와이파이 우선순위 자동 전환 (lidguard 방식을 단순화)
-//  - 사용자가 저장된 네트워크에 순위를 매김 (위가 우선)
-//  - 30초마다 인터넷 확인: 두 번 연속 끊기면 순위대로 연결 시도
-//  - 온라인이지만 더 높은 순위가 강한 신호로 2회 연속 보이고 현재 망에 3분 이상 있었으면 이동,
-//    옮긴 곳에 인터넷이 없으면 원래 망으로 복귀
-//  - 직접 전환하면 30분간 자동 전환 멈춤
-//  - 저장된 네트워크만 연결, macOS 설정은 바꾸지 않음
+// 와이파이 우선순위 자동 전환 — lidguard(MIT) NetGuard의 조건과 동일하게 맞춤
+//  인터넷 확인: 온라인 60초마다, 실패 시 3초 뒤 재확인
+//  끊김: 5초 간격 확인, 재시도 5→10→20→40초, 모두 실패 시 60초 쉬고 다시
+//        인터넷이 끊긴 망은 10분간 뒤로, 순위 망이 없으면 강한(-65dBm↑) 저장 망 1개를 예비로
+//  상향 이동: 현재 망 90초 이상, 높은 순위 망 -72dBm↑(강함 -65dBm↑이면 1회, 보통 2회) 포착,
+//        스캔 30초(후보 있으면 15초, 순위 밖 망이면 10초), 2회까지 놓쳐도 유지,
+//        실패 시 그 망 2→4→6분 쉼
+//  불안정: 5분 안에 잠깐 끊김 2회 → 쓸 만한(-75dBm↑) 다른 망으로
+//  흔들림 방지: 10분 안에 4번 바뀌면 3분간 이동 멈춤
+//  직접 전환: 30분 유지
+//  저장된 네트워크만 연결, macOS 설정은 바꾸지 않음
 final class WifiKeeper: ObservableObject {
     static let shared = WifiKeeper()
+
+    // lidguard 기본값
+    let poll = 60.0, offlinePoll = 5.0, recheck = 3.0
+    let backoff: [Double] = [5, 10, 20, 40], cooldown = 60.0
+    let scanEvery = 30.0, minDwell = 90.0, upgradeHits = 3
+    let upgradeBackoff: [Double] = [120, 240, 360]
+    let upgradeMinRSSI = -72, upgradeStrongRSSI = -65, usableRSSI = -75
+    let flapLimit = 4, flapWindow = 600.0, flapFreeze = 180.0
+    let flakyLimit = 2, flakyWindow = 300.0
+    let pinSeconds = 1800.0, joinWait = 20.0, lostPenalty = 600.0
 
     @Published var ranking: [String] = UserDefaults.standard.stringArray(forKey: "wifiRanking") ?? [] {
         didSet { UserDefaults.standard.set(ranking, forKey: "wifiRanking") }
@@ -26,30 +41,31 @@ final class WifiKeeper: ObservableObject {
     @Published var busy = false
     @Published var saved: [String] = []
 
-    private let queue = DispatchQueue(label: "wifi.keeper")
-    private var timer: DispatchSourceTimer?
-    private var offlineCount = 0
-    private var seenHigher: [String: Int] = [:]
-    private var currentSince = Date()
-    private var lastSSID: String?
-    private var failedAt: [String: Date] = [:]
+    private let wake = DispatchSemaphore(value: 0)
+    private let opLock = NSLock()
+    private let manualQueue = DispatchQueue(label: "wifi.manual")
+    private var started = false
+    // 공유 상태 (opLock 안에서 사용)
+    private var failedUntil: [String: Date] = [:]
     private var pinnedUntil: Date?
+    private var lastKeeperJoin: (ssid: String, at: Date)?
 
     func start() {
-        let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 15, repeating: 30)
-        t.setEventHandler { [weak self] in self?.tick() }
-        t.resume()
-        timer = t
+        guard !started else { return }
+        started = true
+        Thread { [weak self] in self?.loop() }.start()
         refreshSaved()
     }
 
-    func poke() { queue.async { [weak self] in self?.tick() } }
+    func poke() { wake.signal() }
+    private func nap(_ seconds: Double) { _ = wake.wait(timeout: .now() + seconds) }
 
     // MARK: - 도구
 
     var device: String? { CWWiFiClient.shared().interface()?.interfaceName }
     func currentSSID() -> String? { CWWiFiClient.shared().interface()?.ssid() }
+    private var enabled: Bool { UserDefaults.standard.bool(forKey: "wifiAutoSwitch") }
+    private var rankList: [String] { UserDefaults.standard.stringArray(forKey: "wifiRanking") ?? [] }
 
     static func run(_ exe: String, _ args: [String]) -> (Int32, String) {
         let p = Process()
@@ -90,6 +106,14 @@ final class WifiKeeper: ObservableObject {
         return r
     }
 
+    /// 기본 경로 인터페이스 (없으면 nil)
+    func primaryInterface() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "MyApp.keeper" as CFString, nil, nil),
+              let dict = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        else { return nil }
+        return dict["PrimaryInterface"] as? String
+    }
+
     func internetOK() -> Bool {
         func probe(_ url: String, _ check: @escaping (Int, Data?) -> Bool) -> Bool {
             guard let u = URL(string: url) else { return false }
@@ -111,20 +135,29 @@ final class WifiKeeper: ObservableObject {
         return probe("https://www.google.com/generate_204", { code, _ in code == 204 })
     }
 
-    func join(_ ssid: String) -> Bool {
+    /// 저장된 망에 연결 명령만 보냄
+    private func join(_ ssid: String) -> Bool {
         guard let dev = device else { return false }
         let (rc, out) = Self.run("/usr/sbin/networksetup", ["-setairportnetwork", dev, ssid])
         let low = out.lowercased()
-        if rc != 0 || low.contains("could not") || low.contains("error") || low.contains("failed") {
-            failedAt[ssid] = Date()
+        lastKeeperJoin = (ssid, Date())
+        return !(rc != 0 || low.contains("could not") || low.contains("error") || low.contains("failed"))
+    }
+
+    /// 연결 후 최대 20초 동안 인터넷 확인
+    private func joinChecked(_ ssid: String) -> Bool {
+        guard join(ssid) else {
+            failedUntil[ssid] = Date().addingTimeInterval(lostPenalty)
             return false
         }
-        for _ in 0..<15 {
-            if currentSSID() == ssid { break }
-            Thread.sleep(forTimeInterval: 1)
-        }
+        let end = Date().addingTimeInterval(joinWait)
         Thread.sleep(forTimeInterval: 3)
-        return true
+        while Date() < end {
+            if (currentSSID() == nil || currentSSID() == ssid) && internetOK() { return true }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        failedUntil[ssid] = Date().addingTimeInterval(lostPenalty)
+        return false
     }
 
     private func setStatus(_ s: String) {
@@ -136,83 +169,222 @@ final class WifiKeeper: ObservableObject {
 
     private func setBusy(_ b: Bool) { DispatchQueue.main.async { self.busy = b } }
 
-    // MARK: - 직접 전환
+    // MARK: - 직접 전환 (30분 유지)
 
     func manualSwitch(_ ssid: String) {
-        queue.async {
+        manualQueue.async {
+            self.opLock.lock()
+            defer { self.opLock.unlock() }
             self.setBusy(true)
             self.setStatus("\(ssid) 연결 중…")
-            let ok = self.join(ssid)
-            self.pinnedUntil = Date().addingTimeInterval(1800)
-            self.setStatus(ok ? "\(ssid) 연결됨 · 30분간 자동 전환 멈춤" : "\(ssid) 연결 실패")
+            let ok = self.joinChecked(ssid)
+            self.pinnedUntil = Date().addingTimeInterval(self.pinSeconds)
+            self.setStatus(ok ? "\(ssid) 연결됨 · 30분간 유지" : "\(ssid) 연결 실패")
             self.setBusy(false)
+            self.poke()
         }
     }
 
-    // MARK: - 자동 전환
+    // MARK: - 끊겼을 때 연결 순서 (lidguard candidates/order 와 같은 규칙)
 
-    private func tick() {
-        guard UserDefaults.standard.bool(forKey: "wifiAutoSwitch") else { return }
-        let rank = UserDefaults.standard.stringArray(forKey: "wifiRanking") ?? []
-        guard !rank.isEmpty, let iface = CWWiFiClient.shared().interface(), iface.powerOn() else { return }
-        if let pin = pinnedUntil, pin > Date() { return }
-
-        let ssid = currentSSID()
-        if ssid != lastSSID {
-            lastSSID = ssid
-            currentSince = Date()
-            seenHigher = [:]
-        }
-        let online = internetOK()
-        offlineCount = online ? 0 : offlineCount + 1
-
-        func recentlyFailed(_ n: String) -> Bool {
-            if let t = failedAt[n] { return Date().timeIntervalSince(t) < 600 }
-            return false
-        }
+    private func recoveryOrder(current: String?) -> [String] {
+        let saved = savedNetworks()
+        let ranked = rankList.filter { saved.contains($0) }
         let air = visible()
-        let candidates = rank.filter { air[$0] != nil && !recentlyFailed($0) }
+        func rssi(_ n: String) -> Int { air[n] ?? Int.min }
+        let now = Date()
+        // 순위 망이 아닌 저장 망 중 가장 강한(-65dBm↑) 1개를 예비로
+        let fallback = saved.filter {
+            !ranked.contains($0) && rssi($0) >= upgradeStrongRSSI && rssi($0) < 0
+                && (failedUntil[$0] ?? .distantPast) <= now
+        }.max { rssi($0) < rssi($1) }
+        var pool = ranked
+        if let fallback { pool.append(fallback) }
+        let first = ranked.filter { rssi($0) >= usableRSSI }
+        let others = pool.filter { !ranked.contains($0) && rssi($0) >= usableRSSI }.sorted { rssi($0) > rssi($1) }
+        let weak = pool.filter { !first.contains($0) && !others.contains($0) && rssi($0) > Int.min }
+            .sorted { rssi($0) > rssi($1) }
+        let list = first + others + weak
+        let fresh = list.filter { (failedUntil[$0] ?? .distantPast) <= now }
+        let stale = list.filter { (failedUntil[$0] ?? .distantPast) > now }
+        return fresh + stale
+    }
 
-        if !online {
-            guard offlineCount >= 2 else { return }
-            setBusy(true)
-            defer { setBusy(false) }
-            for n in candidates where n != ssid {
-                setStatus("인터넷 끊김 → \(n) 연결 시도")
-                if join(n), internetOK() {
-                    setStatus("인터넷 끊김 → \(n) 연결됨")
-                    offlineCount = 0
-                    return
-                }
-                failedAt[n] = Date()
+    // MARK: - 감시 루프
+
+    private func loop() {
+        var attempts = 0
+        var nextAttempt = Date.distantPast
+        var lastSwitch = Date.distantPast
+        var lastScan = Date.distantPast
+        var candidate: String?
+        var candidateHits = 0
+        var candidateMisses = 0
+        var blockedUntil: [String: Date] = [:]
+        var upgradeFails: [String: Int] = [:]
+        var switches: [Date] = []
+        var frozenUntil = Date.distantPast
+        var flaky: [Date] = []
+        var flakySSID: String?
+        var lastSSID: String?
+        var outageStarted = false
+
+        while true {
+            guard enabled, !rankList.isEmpty,
+                  let iface = CWWiFiClient.shared().interface(), iface.powerOn() else {
+                attempts = 0; candidate = nil; candidateHits = 0
+                nap(poll)
+                continue
             }
-            setStatus("인터넷 끊김 · 연결할 수 있는 순위 네트워크 없음")
-            return
-        }
 
-        // 온라인: 더 높은 순위로 이동할지
-        guard let cur = ssid else { return }   // 유선이거나 이름을 모르면 건드리지 않음
-        let curRank = rank.firstIndex(of: cur) ?? Int.max
-        guard let best = candidates.first(where: {
-            (rank.firstIndex(of: $0) ?? Int.max) < curRank && (air[$0] ?? -100) >= -70
-        }) else {
-            seenHigher = [:]
-            return
-        }
-        seenHigher[best, default: 0] += 1
-        guard (seenHigher[best] ?? 0) >= 2, Date().timeIntervalSince(currentSince) >= 180 else { return }
+            // 인터넷 확인 (실패하면 3초 뒤 한 번 더)
+            var online = internetOK()
+            let firstFailed = !online
+            if !online {
+                nap(recheck)
+                online = internetOK()
+            }
+            let ssid = currentSSID()
+            let primary = primaryInterface()
+            let onWifi = primary != nil && primary == iface.interfaceName
+            let wired = primary != nil && !onWifi
+            let now = Date()
 
-        setBusy(true)
-        defer { setBusy(false) }
-        setStatus("\(cur) → \(best) 전환 시도")
-        if join(best), internetOK() {
-            setStatus("\(cur) → \(best) 전환됨")
-        } else {
-            failedAt[best] = Date()
-            _ = join(cur)
-            setStatus("\(best) 인터넷 없음 → \(cur)로 복귀")
+            // 네트워크가 바뀌면 기록 (우리가 바꾼 것 포함)
+            if let cur = ssid, cur != lastSSID {
+                if lastSSID != nil {
+                    switches.append(now)
+                    lastSwitch = now
+                }
+                lastSSID = cur
+            }
+            switches = switches.filter { now.timeIntervalSince($0) < flapWindow }
+            if switches.count >= flapLimit && frozenUntil < now {
+                frozenUntil = now.addingTimeInterval(flapFreeze)
+                switches.removeAll()
+                setStatus("10분 안에 네트워크가 자주 바뀌어 3분간 자동 이동 멈춤")
+            }
+
+            var wait = poll
+
+            if !online && !wired {
+                // ── 인터넷 끊김 ──
+                wait = offlinePoll
+                candidate = nil; candidateHits = 0
+                if !outageStarted {
+                    outageStarted = true
+                    if let cur = ssid {   // 끊긴 망은 10분간 뒤로
+                        opLock.lock(); failedUntil[cur] = now.addingTimeInterval(lostPenalty); opLock.unlock()
+                    }
+                }
+                if now >= nextAttempt, opLock.try() {
+                    attempts += 1
+                    setBusy(true)
+                    var joined: String?
+                    for n in recoveryOrder(current: ssid) {
+                        setStatus("인터넷 끊김 → \(n) 연결 시도 (\(attempts)회차)")
+                        if joinChecked(n) { joined = n; break }
+                    }
+                    setBusy(false)
+                    opLock.unlock()
+                    if let n = joined {
+                        setStatus("인터넷 끊김 → \(n) 연결됨")
+                        attempts = 0; nextAttempt = .distantPast
+                        lastSwitch = Date(); wait = 1
+                    } else if attempts >= backoff.count {
+                        setStatus("연결할 수 있는 네트워크 없음 · \(Int(cooldown))초 뒤 다시 시도")
+                        nextAttempt = Date().addingTimeInterval(cooldown)
+                        attempts = 0
+                    } else {
+                        let w = backoff[min(attempts - 1, backoff.count - 1)]
+                        setStatus("연결 실패 · \(Int(w))초 뒤 다시 시도")
+                        nextAttempt = Date().addingTimeInterval(w)
+                    }
+                }
+            } else if online {
+                outageStarted = false
+                attempts = 0; nextAttempt = .distantPast
+
+                // 잠깐 끊겼다 돌아온 횟수 (불안정 감지)
+                if ssid != flakySSID { flaky = []; flakySSID = ssid }
+                if firstFailed { flaky.append(now) }
+                flaky = flaky.filter { now.timeIntervalSince($0) < flakyWindow }
+                if !flaky.isEmpty { wait = min(wait, 20) }
+
+                opLock.lock()
+                let pinned = (pinnedUntil ?? .distantPast) > now
+                opLock.unlock()
+                let dwellOK = now.timeIntervalSince(lastSwitch) >= minDwell
+                let rank = rankList
+
+                if onWifi, let cur = ssid, flaky.count >= flakyLimit, !pinned, dwellOK, now >= frozenUntil,
+                   opLock.try() {
+                    // ── 불안정한 망: 쓸 만한 다른 망으로 ──
+                    setBusy(true)
+                    let air = visible()
+                    let targets = recoveryOrder(current: cur).filter { $0 != cur && (air[$0] ?? Int.min) >= usableRSSI }
+                    setStatus("\(cur) 연결 불안정 → 다른 네트워크 찾는 중")
+                    var moved: String?
+                    for t in targets where joinChecked(t) { moved = t; break }
+                    if moved == nil && !targets.isEmpty && !internetOK() { _ = joinChecked(cur) }
+                    setStatus(moved.map { "\(cur) 불안정 → \($0) 전환됨" } ?? "\(cur) 불안정 · 더 안정적인 네트워크 없음")
+                    setBusy(false)
+                    opLock.unlock()
+                    flaky = []; lastSwitch = Date(); wait = 1
+                } else if onWifi, let cur = ssid, rank.first != cur, !pinned, now >= frozenUntil {
+                    // ── 더 높은 순위로 이동 ──
+                    let curIdx = rank.firstIndex(of: cur)
+                    let every = curIdx == nil ? min(10, scanEvery) : (candidate != nil ? max(1, scanEvery / 2) : scanEvery)
+                    wait = min(wait, every)
+                    if now.timeIntervalSince(lastScan) >= every - 0.5 {
+                        lastScan = now
+                        let air = visible()
+                        let saved = savedNetworks()
+                        let limit = curIdx ?? rank.count
+                        let better = rank.prefix(limit).first {
+                            (air[$0] ?? Int.min) >= upgradeMinRSSI && (air[$0] ?? 0) < 0
+                                && saved.contains($0) && (blockedUntil[$0] ?? .distantPast) <= now
+                        }
+                        if let b = better, b != cur {
+                            candidateHits = b == candidate ? candidateHits + 1 : 1
+                            candidate = b
+                            candidateMisses = 0
+                        } else if candidate != nil && candidateMisses < 2 {
+                            candidateMisses += 1     // 스캔이 가끔 놓치므로 2회까지 유지
+                        } else {
+                            candidate = nil; candidateHits = 0
+                        }
+                        // 강한 신호 1회, 보통 2회
+                        let needed = candidate == nil ? upgradeHits
+                            : (candidate.flatMap { air[$0] } ?? Int.min) >= upgradeStrongRSSI ? 1
+                            : min(2, upgradeHits)
+                        if let target = candidate, candidateMisses == 0, candidateHits >= needed, dwellOK,
+                           opLock.try() {
+                            setBusy(true)
+                            setStatus("\(cur) → \(target) 전환 시도")
+                            if joinChecked(target) {
+                                upgradeFails[target] = nil
+                                setStatus("\(cur) → \(target) 전환됨")
+                            } else {
+                                let n = (upgradeFails[target] ?? 0) + 1
+                                upgradeFails[target] = n
+                                let w = upgradeBackoff[min(n - 1, upgradeBackoff.count - 1)]
+                                blockedUntil[target] = Date().addingTimeInterval(w)
+                                if !internetOK() { _ = joinChecked(cur) }
+                                setStatus("\(target) 인터넷 없음 → \(cur) 유지 · \(Int(w / 60))분 뒤 다시")
+                            }
+                            setBusy(false)
+                            opLock.unlock()
+                            candidate = nil; candidateHits = 0
+                            lastSwitch = Date(); wait = 1
+                        }
+                    }
+                } else {
+                    candidate = nil; candidateHits = 0
+                }
+            }
+            nap(wait)
         }
-        seenHigher = [:]
     }
 }
 
