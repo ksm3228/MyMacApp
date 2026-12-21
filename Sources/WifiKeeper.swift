@@ -482,6 +482,7 @@ struct RankingView: View {
     @ObservedObject var keeper: WifiKeeper
     var close: () -> Void
     @State private var list: [String] = []
+    @State private var diagState = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -516,6 +517,19 @@ struct RankingView: View {
                 Text("인터넷이 끊기고 핫스팟이 안 보일 때 시스템 설정 › Wi-Fi에서 아이폰 핫스팟 '연결'을 대신 누릅니다. 순위 목록의 iPhone 이름을 사용하며 '손쉬운 사용' 권한이 필요합니다.")
                     .font(.system(size: 11)).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Button(diagState.isEmpty ? "핫스팟 진단 복사" : diagState) {
+                    diagState = "진단 중…"
+                    let phone = keeper.phoneSSID
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let text = InstantHotspot.diagnose(phone: phone)
+                        DispatchQueue.main.async {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            diagState = "복사됨 · 채팅에 붙여 넣어 주세요"
+                        }
+                    }
+                }
+                .font(.system(size: 12))
                 if keeper.instantHotspot && !InstantHotspot.trusted {
                     Button("손쉬운 사용 권한 열기") {
                         InstantHotspot.requestPermission()

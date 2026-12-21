@@ -92,6 +92,59 @@ enum InstantHotspot {
         return .target(matches[0])
     }
 
+    /// 진단: 시스템 설정 › Wi-Fi 화면의 항목 구조를 글로 정리 (아무것도 누르지 않음)
+    static func diagnose(phone: String?) -> String {
+        var lines: [String] = []
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        lines.append("macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion) · 손쉬운 사용 권한: \(trusted ? "있음" : "없음") · 순위의 핫스팟 이름: \(phone ?? "없음")")
+        guard trusted else { return lines.joined(separator: "\n") }
+        _ = NSWorkspace.shared.open(wifiURL)
+        let deadline = Date().addingTimeInterval(8)
+        var app: AXUIElement?
+        while Date() < deadline {
+            if let r = NSRunningApplication.runningApplications(withBundleIdentifier: settingsID).first {
+                let a = AXUIElementCreateApplication(r.processIdentifier)
+                if let w = value(a, kAXWindowsAttribute) as? [AXUIElement], !w.isEmpty { app = a; break }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        Thread.sleep(forTimeInterval: 2.5)   // 목록이 채워질 시간
+        guard let app, let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] else {
+            lines.append("시스템 설정 창을 읽지 못함")
+            return lines.joined(separator: "\n")
+        }
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        var count = 0
+        func walk(_ e: AXUIElement, _ depth: Int) {
+            guard count < 600, depth < 25 else { return }
+            count += 1
+            let role = value(e, kAXRoleAttribute) as? String ?? ""
+            let id = identifier(e)
+            let val = (value(e, kAXValueAttribute) as? String) ?? ""
+            let title = (value(e, kAXTitleAttribute) as? String) ?? ""
+            let desc = (value(e, kAXDescriptionAttribute) as? String) ?? ""
+            var acts = ""
+            var raw: CFArray?
+            if AXUIElementCopyActionNames(e, &raw) == .success, let names = raw as? [String] {
+                let labels = names.filter { !$0.hasPrefix("AXScrollTo") && $0 != "AXShowMenu" }.map { n -> String in
+                    var label: CFString?
+                    _ = AXUIElementCopyActionDescription(e, n as CFString, &label)
+                    return (label as String?) ?? n
+                }
+                if !labels.isEmpty { acts = " acts=[\(labels.joined(separator: ","))]" }
+            }
+            let info = [id.isEmpty ? "" : "id=\(id)", val.isEmpty ? "" : "v=\(val)",
+                        title.isEmpty ? "" : "t=\(title)", desc.isEmpty ? "" : "d=\(desc)"]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            if !info.isEmpty || !acts.isEmpty || depth < 3 {
+                lines.append(String(repeating: " ", count: depth) + role + " " + info + acts)
+            }
+            for c in children(e) { walk(c, depth + 1) }
+        }
+        for w in windows { walk(w, 0) }
+        return lines.joined(separator: "\n")
+    }
+
     /// 백그라운드에서 호출. 최대 15초 동안 와이파이 화면에서 핫스팟 항목을 찾아 '연결' 실행
     static func select(phone: String, stillNeeded: () -> Bool) -> Result {
         guard available else { return .unavailable }
