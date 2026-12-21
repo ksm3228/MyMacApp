@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v4.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v4.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -176,6 +176,13 @@ struct PanelView: View {
     }
 
     @State private var dragging: String? = nil
+    @State private var contentHeight: CGFloat = 400
+
+    // 화면 높이에서 메뉴바·제목줄·상태줄·여백을 뺀 만큼만 칸 영역으로 사용
+    var maxScrollHeight: CGFloat {
+        let h = NSScreen.main?.visibleFrame.height ?? 800
+        return max(240, h - 170)
+    }
 
     @ViewBuilder func section(_ id: String) -> some View {
         switch id {
@@ -397,7 +404,9 @@ struct PanelView: View {
                 Text("v\(s.version)").font(.system(size: 14)).foregroundColor(.secondary)
             }
 
-            // 칸들 (끌어서 순서 바꾸기)
+            // 칸들 (끌어서 순서 바꾸기) — 화면보다 길면 스크롤
+            ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 16) {
             ForEach(s.order, id: \.self) { id in
                 section(id)
                     .contentShape(Rectangle())
@@ -415,6 +424,14 @@ struct PanelView: View {
                     }
                 Divider()
             }
+            }
+            .padding(.trailing, 2)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
+            })
+            }
+            .frame(height: min(contentHeight, maxScrollHeight))
+            .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
 
             // 상태줄
             HStack(spacing: 8) {
@@ -445,6 +462,11 @@ struct PanelView: View {
             .ignoresSafeArea()
         )
     }
+}
+
+struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 struct SectionDrop: DropDelegate {

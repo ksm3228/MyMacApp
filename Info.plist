@@ -6,7 +6,7 @@
   <key>CFBundleName</key><string>통합제어앱</string>
   <key>CFBundleDisplayName</key><string>통합제어앱</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>4.8</string>
+  <key>CFBundleShortVersionString</key><string>4.9</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSLocationUsageDescription</key><string>현재 와이파이 이름을 메뉴바에 표시하려면 위치 권한이 필요합니다.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>현재 와이파이 이름을 메뉴바에 표시하려면 위치 권한이 필요합니다.</string>
