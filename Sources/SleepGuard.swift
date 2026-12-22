@@ -12,7 +12,7 @@ final class SleepGuard: ObservableObject {
     static let lidOptions: [(String, Int)] = [("끔", 0), ("15분", 900), ("30분", 1800), ("1시간", 3600),
                                                ("2시간", 7200), ("4시간", 14400), ("6시간", 21600)]
     static let openOptions: [(String, Int)] = [("끔", 0), ("30분", 1800), ("1시간", 3600),
-                                                ("2시간", 7200), ("4시간", 14400), ("6시간", 21600)]
+                                                ("2시간", 7200), ("4시간", 14400), ("6시간", 21600), ("무한", -1)]
 
     let cancelPath = "/tmp/io.github.ksm3228.myapp.lidawake.cancel"
 
