@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v5.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -298,11 +298,16 @@ struct PanelView: View {
         }
     }
 
-    func quickLink(_ name: String, symbol: String, color: Color, _ action: @escaping () -> Void) -> some View {
+    func quickLink(_ name: String, symbol: String = "", letter: String? = nil, color: Color,
+                   _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6).fill(color).frame(width: 24, height: 24)
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                if let letter {
+                    Text(letter).font(.system(size: 15, weight: .heavy)).foregroundColor(.white)
+                } else {
+                    Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -315,7 +320,7 @@ struct PanelView: View {
                 Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
                 Text("내 웹앱").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                quickLink("넷플릭스", symbol: "play.tv.fill", color: Color(red: 0.90, green: 0.04, blue: 0.08)) {
+                quickLink("넷플릭스", letter: "N", color: Color(red: 0.90, green: 0.04, blue: 0.08)) {
                     actions.openURL(URL(string: "https://www.netflix.com")!)
                 }
                 quickLink("유튜브", symbol: "play.rectangle.fill", color: Color(red: 1.0, green: 0.0, blue: 0.0)) {
