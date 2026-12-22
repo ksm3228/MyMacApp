@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.0 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -319,7 +319,7 @@ struct PanelView: View {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
                 Text("내 웹앱").font(.system(size: 15, weight: .semibold))
-                Spacer()
+                    .padding(.trailing, 4)
                 quickLink("넷플릭스", letter: "N", color: Color(red: 0.90, green: 0.04, blue: 0.08)) {
                     actions.openURL(URL(string: "https://www.netflix.com")!)
                 }
@@ -329,6 +329,7 @@ struct PanelView: View {
                 quickLink("클로드", symbol: "sparkle", color: Color(red: 0.85, green: 0.47, blue: 0.34)) {
                     actions.openClaude()
                 }
+                Spacer()
                 Button("설정…") { actions.openURL(URL(string: "https://github.com/ksm3228/MyMacApp/releases")!) }
                     .controlSize(.small)
             }
