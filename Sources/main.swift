@@ -540,6 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var rightMenu: NSMenu!
     var btLoading = false
     var outsideMonitor: Any?
+    var keyMonitor: Any?
     var autoItem: NSMenuItem?
     var rankWindow: NSWindow?
     var btTick = 0
@@ -611,6 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         location.requestWhenInUseAuthorization()
         WifiKeeper.shared.start()
+        installEditShortcuts()
         _ = SleepGuard.shared
 
         // 로그인 시 자동 실행: 처음엔 켬, 이후 사용자가 고른 값 유지
@@ -650,6 +652,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; open \"\(target)\""]
         do { try p.run() } catch { return false }
         return true
+    }
+
+    // MARK: - 편집 단축키 (메뉴바 앱엔 '편집' 메뉴가 없어서 직접 처리)
+    //  ⌘ 또는 Control + V/C/X/A/Z (Shift+Z = 다시 실행)
+    func installEditShortcuts() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+            let base = mods.subtracting(.shift)
+            guard base == .command || base == .control,
+                  let key = e.charactersIgnoringModifiers?.lowercased() else { return e }
+            let shift = mods.contains(.shift)
+            let action: Selector?
+            switch key {
+            case "v": action = #selector(NSText.paste(_:))
+            case "c": action = #selector(NSText.copy(_:))
+            case "x": action = #selector(NSText.cut(_:))
+            case "a": action = #selector(NSText.selectAll(_:))
+            case "z": action = shift ? Selector(("redo:")) : Selector(("undo:"))
+            default: action = nil
+            }
+            guard let action, !shift || key == "z" else { return e }
+            return NSApp.sendAction(action, to: nil, from: nil) ? nil : e
+        }
     }
 
     // MARK: - 아이콘 클릭
