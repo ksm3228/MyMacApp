@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v5.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v5.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -86,6 +86,7 @@ struct PanelActions {
     var openBattery: () -> Void
     var openRanking: () -> Void
     var openURL: (URL) -> Void
+    var openClaude: () -> Void
     var checkUpdate: () -> Void
     var quit: () -> Void
 }
@@ -297,9 +298,35 @@ struct PanelView: View {
         }
     }
 
+    func quickLink(_ name: String, symbol: String, color: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6).fill(color).frame(width: 24, height: 24)
+                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(name)
+    }
+
     @ViewBuilder var appsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header("내 웹앱", { actions.openURL(URL(string: "https://github.com/ksm3228/MyMacApp/releases")!) })
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
+                Text("내 웹앱").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                quickLink("넷플릭스", symbol: "play.tv.fill", color: Color(red: 0.90, green: 0.04, blue: 0.08)) {
+                    actions.openURL(URL(string: "https://www.netflix.com")!)
+                }
+                quickLink("유튜브", symbol: "play.rectangle.fill", color: Color(red: 1.0, green: 0.0, blue: 0.0)) {
+                    actions.openURL(URL(string: "https://www.youtube.com")!)
+                }
+                quickLink("클로드", symbol: "sparkle", color: Color(red: 0.85, green: 0.47, blue: 0.34)) {
+                    actions.openClaude()
+                }
+                Button("설정…") { actions.openURL(URL(string: "https://github.com/ksm3228/MyMacApp/releases")!) }
+                    .controlSize(.small)
+            }
             WebAppsGrid(open: actions.openURL)
         }
     }
@@ -582,6 +609,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openBattery: { [weak self] in self?.closePanel(); self?.openPane("com.apple.Battery-Settings.extension") },
             openRanking: { [weak self] in self?.closePanel(); self?.openRanking() },
             openURL: { [weak self] url in self?.closePanel(); NSWorkspace.shared.open(url) },
+            openClaude: { [weak self] in
+                self?.closePanel()
+                let ws = NSWorkspace.shared
+                if let app = ws.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+                    ws.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+                } else if let u = URL(string: "https://claude.ai") {
+                    ws.open(u)
+                }
+            },
             checkUpdate: { [weak self] in self?.closePanel(); self?.checkUpdate(manual: true) },
             quit: { NSApp.terminate(nil) }
         )
