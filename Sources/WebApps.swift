@@ -34,6 +34,7 @@ let webApps: [WebApp] = [
     WebApp(id: "committee", name: "위원회 자료실", symbol: "folder.fill", color: hex("#ac8e68"), category: "교회·모임"),
     WebApp(id: "committe-budget", name: "회계 장부", symbol: "book.closed.fill", color: hex("#ffd60a"), category: "교회·모임"),
     WebApp(id: "mom_school", name: "어머니학교", symbol: "heart.fill", color: hex("#ff375f"), category: "교회·모임"),
+    WebApp(id: "leaders", name: "임원 할 일", symbol: "person.3.fill", color: hex("#0f5f52"), category: "교회·모임"),
     WebApp(id: "Danang_travel", name: "여행 플래너", symbol: "airplane", color: hex("#32ade6"), category: "기타"),
 ]
 
