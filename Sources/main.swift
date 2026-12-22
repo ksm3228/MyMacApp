@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v5.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v5.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -611,10 +611,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openURL: { [weak self] url in self?.closePanel(); NSWorkspace.shared.open(url) },
             openClaude: { [weak self] in
                 self?.closePanel()
+                // 크롬에서 claude.ai 열기 (크롬이 없으면 기본 브라우저)
                 let ws = NSWorkspace.shared
-                if let app = ws.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
-                    ws.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
-                } else if let u = URL(string: "https://claude.ai") {
+                guard let u = URL(string: "https://claude.ai") else { return }
+                if let chrome = ws.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
+                    ws.open([u], withApplicationAt: chrome, configuration: NSWorkspace.OpenConfiguration())
+                } else {
                     ws.open(u)
                 }
             },
