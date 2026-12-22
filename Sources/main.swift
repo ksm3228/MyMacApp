@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v5.1 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v5.2 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -765,30 +765,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func setWifi(_ on: Bool) {
-        guard let iface = CWWiFiClient.shared().interface() else { return }
-        do {
-            try iface.setPower(on)
-        } catch {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
-            p.arguments = ["-setairportpower", iface.interfaceName ?? "en0", on ? "on" : "off"]
-            try? p.run()
-        }
         stats.wifiOn = on
+        sampleQueue.async {
+            guard let iface = CWWiFiClient.shared().interface() else { return }
+            do {
+                try iface.setPower(on)
+            } catch {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+                p.arguments = ["-setairportpower", iface.interfaceName ?? "en0", on ? "on" : "off"]
+                try? p.run()
+            }
+        }
     }
 
     // MARK: - 디스크·메모리
 
     func refreshStatus() {
+        sampleQueue.async { [weak self] in
+            guard let self else { return }
+            let st = self.collectStatus()
+            DispatchQueue.main.async { self.apply(st) }
+        }
+    }
+
+    func apply(_ st: StatusSample) {
+        if let t = st.diskTotal { set(\.diskTotal, t) }
+        if let u = st.diskUsed { set(\.diskUsed, (u * 10).rounded() / 10) }
+        set(\.memTotal, st.memTotal)
+        if let m = st.memUsed { set(\.memUsed, (m * 10).rounded() / 10) }
+        set(\.memFreePct, st.memFreePct)
+        set(\.hasBattery, st.hasBattery)
+        set(\.batPct, st.batPct)
+        set(\.batOnAC, st.batOnAC)
+        set(\.batCharging, st.batCharging)
+        set(\.batTime, st.batTime)
+        set(\.batCycles, st.batCycles)
+        set(\.batHealth, st.batHealth)
+    }
+
+    // 백그라운드에서 호출
+    func collectStatus() -> StatusSample {
+        var r = StatusSample()
         let root = URL(fileURLWithPath: "/")
         if let v = try? root.resourceValues(forKeys: [
                 .volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
            let free = v.volumeAvailableCapacityForImportantUsage,
            let total = v.volumeTotalCapacity {
-            stats.diskTotal = Double(total) / 1_000_000_000
-            stats.diskUsed = stats.diskTotal - Double(free) / 1_000_000_000
+            r.diskTotal = Double(total) / 1_000_000_000
+            r.diskUsed = Double(total) / 1_000_000_000 - Double(free) / 1_000_000_000
         }
-
         var vm = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let kr = withUnsafeMutablePointer(to: &vm) {
@@ -797,16 +823,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let gib = 1_073_741_824.0
-        stats.memTotal = Double(ProcessInfo.processInfo.physicalMemory) / gib
+        r.memTotal = Double(ProcessInfo.processInfo.physicalMemory) / gib
         if kr == KERN_SUCCESS {
             let pages = Double(vm.internal_page_count) - Double(vm.purgeable_count)
                       + Double(vm.wire_count) + Double(vm.compressor_page_count)
-            stats.memUsed = pages * Double(vm_kernel_page_size) / gib
+            r.memUsed = pages * Double(vm_kernel_page_size) / gib
         }
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.size
-        stats.memFreePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? Int(level) : nil
-        refreshBattery()
+        r.memFreePct = sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 ? Int(level) : nil
+        collectBattery(&r)
+        return r
     }
 
     func openPane(_ id: String) {
@@ -821,34 +848,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         minutes >= 60 ? "\(minutes / 60)시간 \(minutes % 60)분" : "\(minutes)분"
     }
 
-    func refreshBattery() {
-        var found = false
+    func collectBattery(_ r: inout StatusSample) {
         if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
             for ps in list {
                 guard let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
                       (d[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType else { continue }
-                found = true
+                r.hasBattery = true
                 let cur = d[kIOPSCurrentCapacityKey] as? Int ?? 0
                 let mx = d[kIOPSMaxCapacityKey] as? Int ?? 100
-                stats.batPct = mx > 0 ? min(100, cur * 100 / mx) : cur
-                let ac = (d[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
-                let charging = d[kIOPSIsChargingKey] as? Bool ?? false
-                stats.batOnAC = ac
-                stats.batCharging = charging
+                r.batPct = mx > 0 ? min(100, cur * 100 / mx) : cur
+                r.batOnAC = (d[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+                r.batCharging = d[kIOPSIsChargingKey] as? Bool ?? false
                 let tte = d[kIOPSTimeToEmptyKey] as? Int ?? -1
                 let ttf = d[kIOPSTimeToFullChargeKey] as? Int ?? -1
-                if charging && ttf > 0 {
-                    stats.batTime = "완충까지 약 \(hm(ttf))"
-                } else if !ac && tte > 0 {
-                    stats.batTime = "약 \(hm(tte)) 남음"
-                } else {
-                    stats.batTime = ""
+                if r.batCharging && ttf > 0 {
+                    r.batTime = "완충까지 약 \(hm(ttf))"
+                } else if !r.batOnAC && tte > 0 {
+                    r.batTime = "약 \(hm(tte)) 남음"
                 }
             }
         }
-        stats.hasBattery = found
-
         let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         if svc != 0 {
             defer { IOObjectRelease(svc) }
@@ -856,9 +876,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 (IORegistryEntryCreateCFProperty(svc, key as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? NSNumber)?.intValue
             }
-            stats.batCycles = prop("CycleCount")
+            r.batCycles = prop("CycleCount")
             if let raw = prop("AppleRawMaxCapacity"), let design = prop("DesignCapacity"), design > 0 {
-                stats.batHealth = min(100, raw * 100 / design)
+                r.batHealth = min(100, raw * 100 / design)
             }
         }
     }
@@ -1047,31 +1067,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return String(format: "%.1f MB/s", bps / 1024 / 1024)
     }
 
+    let sampleQueue = DispatchQueue(label: "panel.sample", qos: .utility)
+    var sampling = false
+
+    struct NetSample {
+        var symbol = "wifi.slash", name: String? = nil
+        var title = "연결 없음", kind = "인터넷에 연결되어 있지 않습니다"
+        var down = 0.0, up = 0.0
+        var wifiAvailable = false, wifiOn = false
+    }
+
+    struct StatusSample {
+        var diskTotal: Double?, diskUsed: Double?
+        var memTotal = 0.0, memUsed: Double?, memFreePct: Int?
+        var hasBattery = false, batPct = 0, batOnAC = false, batCharging = false, batTime = ""
+        var batCycles: Int?, batHealth: Int?
+    }
+
+    func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<Stats, T>, _ v: T) {
+        if stats[keyPath: kp] != v { stats[keyPath: kp] = v }
+    }
+
+    // 1초마다: 와이파이·네트워크 정보는 뒤에서 읽고, 화면에는 결과만 반영 (화면이 멈추지 않게)
     @objc func tickNet() {
+        guard !sampling else { return }
+        sampling = true
+        let mode = stats.barMode
+        let wantStatus = popover.isShown || mode != "network"
+        sampleQueue.async { [weak self] in
+            guard let self else { return }
+            let net = self.sampleNet()
+            let st = wantStatus ? self.collectStatus() : nil
+            DispatchQueue.main.async {
+                self.sampling = false
+                self.set(\.symbol, net.symbol)
+                self.set(\.name, net.title)
+                self.set(\.kind, net.kind)
+                self.set(\.down, self.fmt(net.down))
+                self.set(\.up, self.fmt(net.up))
+                self.set(\.wifiAvailable, net.wifiAvailable)
+                self.set(\.wifiOn, net.wifiOn)
+                if let st { self.apply(st) }
+                self.btTick += 1
+                if (self.popover.isShown && self.btTick % 30 == 0) || (mode == "bluetooth" && !self.popover.isShown && self.btTick % 60 == 1) {
+                    self.loadBluetooth()
+                }
+                self.updateBarIcon(mode: mode, symbol: net.symbol, name: net.name, down: net.down, up: net.up)
+            }
+        }
+    }
+
+    // sampleQueue 에서만 호출
+    func sampleNet() -> NetSample {
+        var r = NetSample()
         let now = Date()
         let iface = primaryInterface()
         let wifi = CWWiFiClient.shared().interface()
-
-        var symbol = "wifi.slash"
-        var name: String? = nil
-        var kind = "연결 없음"
-        var down = 0.0, up = 0.0
-
+        r.wifiAvailable = wifi != nil
+        r.wifiOn = wifi?.powerOn() ?? false
         if let iface {
             if iface == wifi?.interfaceName {
-                symbol = "wifi"
+                r.symbol = "wifi"
                 let ssid = wifi?.ssid() ?? "Wi-Fi"
-                name = ssid.count > 16 ? String(ssid.prefix(15)) + "…" : ssid
-                kind = "Wi-Fi: \(ssid)"
+                r.name = ssid.count > 16 ? String(ssid.prefix(15)) + "…" : ssid
+                r.title = ssid
+                r.kind = "Wi-Fi · \(iface)"
             } else {
-                symbol = "cable.connector"
-                kind = "유선 (\(iface))"
+                r.symbol = "cable.connector"
+                r.title = "유선 네트워크"
+                r.kind = "유선 · \(iface)"
             }
             if let b = readBytes(iface) {
                 let dt = now.timeIntervalSince(lastTime)
                 if iface == lastIface, dt > 0, b.0 >= lastIn, b.1 >= lastOut {
-                    down = Double(b.0 - lastIn) / dt
-                    up = Double(b.1 - lastOut) / dt
+                    r.down = Double(b.0 - lastIn) / dt
+                    r.up = Double(b.1 - lastOut) / dt
                 }
                 lastIn = b.0
                 lastOut = b.1
@@ -1079,24 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         lastIface = iface ?? ""
         lastTime = now
-
-
-        stats.symbol = symbol
-        stats.name = iface == nil ? "연결 없음" : (symbol == "wifi" ? (wifi?.ssid() ?? "Wi-Fi") : "유선 네트워크")
-        stats.kind = iface == nil ? "인터넷에 연결되어 있지 않습니다" : (symbol == "wifi" ? "Wi-Fi · \(iface!)" : "유선 · \(iface!)")
-        stats.down = fmt(down)
-        stats.up = fmt(up)
-        stats.wifiAvailable = wifi != nil
-        stats.wifiOn = wifi?.powerOn() ?? false
-        let mode = stats.barMode
-        if popover.isShown || mode != "network" {
-            refreshStatus()
-        }
-        btTick += 1
-        if (popover.isShown && btTick % 30 == 0) || (mode == "bluetooth" && !popover.isShown && btTick % 60 == 1) {
-            loadBluetooth()
-        }
-        updateBarIcon(mode: mode, symbol: symbol, name: name, down: down, up: up)
+        return r
     }
 
     // 메뉴바에 보여 줄 대표 항목

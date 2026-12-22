@@ -137,11 +137,11 @@ final class SleepGuard: ObservableObject {
     // MARK: - 1초마다
 
     private func tick() {
-        now = Date()
+        if lidUntil != nil || openUntil != nil { now = Date() }
         ticks += 1
-        if let u = openUntil, u != .distantFuture, u <= now { stopOpen() }
+        if let u = openUntil, u != .distantFuture, u <= Date() { stopOpen() }
         if let u = lidUntil {
-            if u <= now {
+            if u <= Date() {
                 lidUntil = nil
                 lidChoice = 0
                 UserDefaults.standard.removeObject(forKey: "lidUntil")
