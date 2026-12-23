@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 // 잠자기 방지 (lidguard 방식)
 //  - 뚜껑 닫아도: 관리자 권한으로 `pmset -a disablesleep 1`, 루트 백그라운드 작업이
 //    정한 시간·배터리 5%·해제 요청 파일을 감시하다가 `disablesleep 0`으로 되돌림 (암호는 시작할 때 한 번)
-//  - 뚜껑 열렸을 때만: 전원 관리 assertion (암호 필요 없음)
+//  - 뚜껑 열렸을 때만: 화면까지 켜 두는 전원 관리 assertion (화면 꺼짐·잠금 방지, 암호 필요 없음)
 final class SleepGuard: ObservableObject {
     static let shared = SleepGuard()
 
@@ -113,7 +113,7 @@ final class SleepGuard: ObservableObject {
         openChoice = i
         guard seconds != 0 else { return }
         var id: IOPMAssertionID = 0
-        let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+        let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                                             IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                             "통합제어앱 잠자기 방지" as CFString, &id)
         if r == kIOReturnSuccess {
