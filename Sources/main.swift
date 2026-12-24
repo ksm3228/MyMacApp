@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.5 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -358,23 +358,23 @@ struct PanelView: View {
     @ViewBuilder var storageSection: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
-            Text("저장 공간").font(.system(size: 15, weight: .semibold)).fixedSize()
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.10))
-                    Capsule().fill(diskColor)
-                        .frame(width: g.size.width * CGFloat(s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0))
-                }
+            Image(systemName: "internaldrive.fill").font(.system(size: 15)).foregroundColor(.secondary)
+            Text("Macintosh HD").font(.system(size: 13)).foregroundColor(.secondary).fixedSize()
+            Spacer(minLength: 6)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 140, height: 8)
+                Capsule().fill(diskColor)
+                    .frame(width: 140 * CGFloat(s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0), height: 8)
             }
-            .frame(height: 6)
+            Spacer(minLength: 6)
             Button { actions.openStorage() } label: {
-                Text(String(format: "%.0fGB 남음/%.0fGB", s.diskTotal - s.diskUsed, s.diskTotal))
-                    .font(.system(size: 12, weight: diskLevel > 0 ? .semibold : .regular).monospacedDigit())
-                    .foregroundColor(diskLevel > 0 ? diskColor : .secondary)
+                Text(String(format: "%.2f GB / %.2f GB", s.diskTotal - s.diskUsed, s.diskTotal))
+                    .font(.system(size: 13, weight: diskLevel > 0 ? .semibold : .regular).monospacedDigit())
+                    .foregroundColor(diskLevel > 0 ? diskColor : .primary)
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .help("저장 공간 설정 열기")
+            .help("남은 용량 / 전체 · 누르면 저장 공간 설정")
         }
     }
 
@@ -885,7 +885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func apply(_ st: StatusSample) {
         if let t = st.diskTotal { set(\.diskTotal, t) }
-        if let u = st.diskUsed { set(\.diskUsed, (u * 10).rounded() / 10) }
+        if let u = st.diskUsed { set(\.diskUsed, (u * 100).rounded() / 100) }
         set(\.memTotal, st.memTotal)
         if let m = st.memUsed { set(\.memUsed, (m * 10).rounded() / 10) }
         set(\.memFreePct, st.memFreePct)
