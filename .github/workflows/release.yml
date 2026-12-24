@@ -3,14 +3,32 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'   # 맥 빌드 서버가 밀려 실패했을 때 1시간마다 자동 재시도
 concurrency:
   group: release
   cancel-in-progress: false
 permissions:
   contents: write
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      need: ${{ steps.c.outputs.need }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Need a new release?
+        id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -A1 CFBundleShortVersionString Info.plist | grep -o '<string>[^<]*' | sed 's/<string>//' | head -1)
+          echo "version $V"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "need=0" >> "$GITHUB_OUTPUT"; else echo "need=1" >> "$GITHUB_OUTPUT"; fi
   release:
-    runs-on: macos-26
+    needs: check
+    if: needs.check.outputs.need == '1'
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Read version
