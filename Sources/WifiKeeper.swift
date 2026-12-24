@@ -336,6 +336,9 @@ final class WifiKeeper: ObservableObject {
         var lastSSID: String?
         var outageStarted = false
         var printerShown: String?
+        var printerSince = Date()
+        var printerIdleSince: Date?
+        var prePrinterSSID: String?
 
         while true {
             guard enabled, !rankList.isEmpty,
@@ -345,16 +348,56 @@ final class WifiKeeper: ObservableObject {
                 continue
             }
 
-            // 프린터 망에 연결되어 있으면 아무것도 하지 않음 (출력이 끊기지 않게)
+            // 프린터 망: 출력 중엔 아무것도 하지 않고, 대기열이 비고 2분 지나면 원래 망으로 복귀
             if let cur = currentSSID(), isPrinter(cur) {
+                let now = Date()
                 if printerShown != cur {
                     printerShown = cur
+                    printerSince = now
+                    printerIdleSince = nil
+                    if let prev = lastSSID, !isPrinter(prev) { prePrinterSSID = prev }
                     setStatus("프린터(\(cur)) 연결 중 · 자동 전환 멈춤")
                 }
                 attempts = 0; nextAttempt = .distantPast
                 candidate = nil; candidateHits = 0
                 outageStarted = false; flaky = []
                 lastSSID = cur
+
+                let (_, jobs) = Self.run("/usr/bin/lpstat", ["-o"])
+                let printing = !jobs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if printing {
+                    if printerIdleSince != nil { setStatus("프린터(\(cur)) 출력 중 · 자동 전환 멈춤") }
+                    printerIdleSince = nil
+                } else if printerIdleSince == nil {
+                    printerIdleSince = now
+                }
+                opLock.lock()
+                let pinned = (pinnedUntil ?? .distantPast) > now
+                opLock.unlock()
+                if let idle = printerIdleSince, now.timeIntervalSince(idle) >= 120,
+                   now.timeIntervalSince(printerSince) >= 60, !pinned, opLock.try() {
+                    setBusy(true)
+                    var targets: [String] = []
+                    if let prev = prePrinterSSID { targets.append(prev) }
+                    targets += recoveryOrder(current: cur).filter { !targets.contains($0) }
+                    var back: String?
+                    for t in targets.prefix(4) {
+                        setStatus("프린터 출력 끝 → \(t)로 복귀 중…")
+                        if joinChecked(t) { back = t; break }
+                    }
+                    setBusy(false)
+                    opLock.unlock()
+                    if let back {
+                        setStatus("프린터 출력 끝 → \(back)로 복귀")
+                        printerShown = nil
+                        prePrinterSSID = nil
+                        lastSSID = back
+                        lastSwitch = Date()
+                    } else {
+                        setStatus("프린터 출력 끝 · 돌아갈 망을 찾지 못함 (1분 뒤 다시)")
+                        printerIdleSince = Date().addingTimeInterval(-60)
+                    }
+                }
                 nap(10)
                 continue
             }
