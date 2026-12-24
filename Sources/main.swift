@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.3 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.4 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -337,15 +337,40 @@ struct PanelView: View {
         }
     }
 
+    // 0: 여유, 1: 주의(40GB·20% 미만), 2: 부족(20GB·10% 미만)
+    var diskLevel: Int {
+        guard s.diskTotal > 0 else { return 0 }
+        let free = s.diskTotal - s.diskUsed
+        let ratio = free / s.diskTotal
+        if free < 20 || ratio < 0.10 { return 2 }
+        if free < 40 || ratio < 0.20 { return 1 }
+        return 0
+    }
+
+    var diskColor: Color {
+        switch diskLevel {
+        case 2: return .red
+        case 1: return .orange
+        default: return Color(red: 0.0, green: 0.48, blue: 1.0)
+        }
+    }
+
     @ViewBuilder var storageSection: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
             Text("저장 공간").font(.system(size: 15, weight: .semibold)).fixedSize()
-            ProgressView(value: s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0)
-                .progressViewStyle(.linear)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.10))
+                    Capsule().fill(diskColor)
+                        .frame(width: g.size.width * CGFloat(s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0))
+                }
+            }
+            .frame(height: 6)
             Button { actions.openStorage() } label: {
                 Text(String(format: "%.0fGB 남음/%.0fGB", s.diskTotal - s.diskUsed, s.diskTotal))
-                    .font(.system(size: 12).monospacedDigit()).foregroundColor(.secondary)
+                    .font(.system(size: 12, weight: diskLevel > 0 ? .semibold : .regular).monospacedDigit())
+                    .foregroundColor(diskLevel > 0 ? diskColor : .secondary)
             }
             .buttonStyle(.plain)
             .fixedSize()
