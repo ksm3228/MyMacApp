@@ -41,6 +41,38 @@ final class WifiKeeper: ObservableObject {
     @Published var busy = false
     @Published var saved: [String] = []
 
+    // 프린터(와이파이 다이렉트 등 인터넷 없는 망): 연결 중엔 자동 전환 멈춤, 자동 연결 후보에서 제외
+    @Published var printersOn: [String] = UserDefaults.standard.stringArray(forKey: "wifiPrintersOn") ?? [] {
+        didSet { UserDefaults.standard.set(printersOn, forKey: "wifiPrintersOn") }
+    }
+    @Published var printersOff: [String] = UserDefaults.standard.stringArray(forKey: "wifiPrintersOff") ?? [] {
+        didSet { UserDefaults.standard.set(printersOff, forKey: "wifiPrintersOff") }
+    }
+
+    static func looksLikePrinter(_ n: String) -> Bool {
+        let l = n.lowercased()
+        return ["mg3000", "direct-", "printer", "canon", "epson", "brother", "hp-print",
+                "officejet", "laserjet", "deskjet", "pixma", "samsung-m"].contains { l.contains($0) }
+    }
+
+    /// 어느 스레드에서나 호출 가능 (UserDefaults에서 직접 읽음)
+    func isPrinter(_ n: String) -> Bool {
+        let on = UserDefaults.standard.stringArray(forKey: "wifiPrintersOn") ?? []
+        let off = UserDefaults.standard.stringArray(forKey: "wifiPrintersOff") ?? []
+        return on.contains(n) || (!off.contains(n) && Self.looksLikePrinter(n))
+    }
+
+    func togglePrinter(_ n: String) {
+        if isPrinter(n) {
+            printersOn.removeAll { $0 == n }
+            if Self.looksLikePrinter(n) && !printersOff.contains(n) { printersOff.append(n) }
+        } else {
+            printersOff.removeAll { $0 == n }
+            if !printersOn.contains(n) { printersOn.append(n) }
+        }
+        poke()
+    }
+
     private let wake = DispatchSemaphore(value: 0)
     private let opLock = NSLock()
     private let manualQueue = DispatchQueue(label: "wifi.manual")
@@ -250,7 +282,7 @@ final class WifiKeeper: ObservableObject {
 
     private func recoveryOrder(current: String?, blind: Bool = false) -> [String] {
         let saved = savedNetworks()
-        let ranked = rankList.filter { saved.contains($0) || looksLikePhone($0) }
+        let ranked = rankList.filter { (saved.contains($0) || looksLikePhone($0)) && !isPrinter($0) }
         var air = visible()
         // 일반 스캔에 안 보이는 순위 망은 이름으로 다시 찾기 (아이폰·핫스팟은 항상, 나머지는 최대 3개)
         var probes = 0
@@ -264,7 +296,7 @@ final class WifiKeeper: ObservableObject {
         let now = Date()
         // 순위 망이 아닌 저장 망 중 가장 강한(-65dBm↑) 1개를 예비로
         let fallback = saved.filter {
-            !ranked.contains($0) && rssi($0) >= upgradeStrongRSSI && rssi($0) < 0
+            !ranked.contains($0) && !isPrinter($0) && rssi($0) >= upgradeStrongRSSI && rssi($0) < 0
                 && (failedUntil[$0] ?? .distantPast) <= now
         }.max { rssi($0) < rssi($1) }
         var pool = ranked
@@ -303,6 +335,7 @@ final class WifiKeeper: ObservableObject {
         var flakySSID: String?
         var lastSSID: String?
         var outageStarted = false
+        var printerShown: String?
 
         while true {
             guard enabled, !rankList.isEmpty,
@@ -310,6 +343,25 @@ final class WifiKeeper: ObservableObject {
                 attempts = 0; candidate = nil; candidateHits = 0
                 nap(poll)
                 continue
+            }
+
+            // 프린터 망에 연결되어 있으면 아무것도 하지 않음 (출력이 끊기지 않게)
+            if let cur = currentSSID(), isPrinter(cur) {
+                if printerShown != cur {
+                    printerShown = cur
+                    setStatus("프린터(\(cur)) 연결 중 · 자동 전환 멈춤")
+                }
+                attempts = 0; nextAttempt = .distantPast
+                candidate = nil; candidateHits = 0
+                outageStarted = false; flaky = []
+                lastSSID = cur
+                nap(10)
+                continue
+            }
+            if printerShown != nil {
+                printerShown = nil
+                setStatus("프린터 망에서 나옴 · 자동 전환 다시 동작")
+                lastSwitch = Date()
             }
 
             // 인터넷 확인 (실패하면 3초 뒤 한 번 더)
@@ -438,7 +490,7 @@ final class WifiKeeper: ObservableObject {
                         let saved = savedNetworks()
                         let limit = curIdx ?? rank.count
                         let better = rank.prefix(limit).first {
-                            (air[$0] ?? Int.min) >= upgradeMinRSSI && (air[$0] ?? 0) < 0
+                            !isPrinter($0) && (air[$0] ?? Int.min) >= upgradeMinRSSI && (air[$0] ?? 0) < 0
                                 && saved.contains($0) && (blockedUntil[$0] ?? .distantPast) <= now
                         }
                         if let b = better, b != cur {
@@ -495,7 +547,7 @@ struct RankingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("와이파이 우선순위").font(.system(size: 17, weight: .bold))
-            Text("위에 있을수록 먼저 연결합니다. 맥에 저장된 네트워크만 연결합니다.")
+            Text("위에 있을수록 먼저 연결합니다. 맥에 저장된 네트워크만 연결합니다. 🖨 표시(주황)된 프린터 망에 연결된 동안은 자동 전환을 멈춥니다.")
                 .font(.system(size: 12)).foregroundColor(.secondary)
 
             Text("순위").font(.system(size: 14, weight: .semibold))
@@ -509,6 +561,7 @@ struct RankingView: View {
                         .foregroundColor(.secondary).frame(width: 20)
                     Text(n).font(.system(size: 14)).lineLimit(1)
                     Spacer()
+                    printerButton(n)
                     Button { move(i, -1) } label: { Image(systemName: "chevron.up") }.disabled(i == 0)
                     Button { move(i, 1) } label: { Image(systemName: "chevron.down") }.disabled(i == list.count - 1)
                     Button { list.remove(at: i) } label: {
@@ -558,6 +611,7 @@ struct RankingView: View {
                         HStack {
                             Text(n).font(.system(size: 14)).lineLimit(1)
                             Spacer()
+                            printerButton(n)
                             Button { list.append(n) } label: {
                                 Image(systemName: "plus.circle.fill").foregroundColor(.green)
                             }
@@ -588,6 +642,16 @@ struct RankingView: View {
             list = keeper.ranking
             keeper.refreshSaved()
         }
+    }
+
+    func printerButton(_ n: String) -> some View {
+        let on = keeper.isPrinter(n)
+        return Button { keeper.togglePrinter(n) } label: {
+            Image(systemName: "printer.fill").foregroundColor(on ? .orange : Color.secondary.opacity(0.35))
+        }
+        .buttonStyle(.borderless)
+        .help(on ? "프린터 망: 연결 중엔 자동 전환 멈춤, 자동 연결 안 함 (눌러서 해제)"
+                 : "눌러서 프린터 망으로 지정")
     }
 
     func move(_ i: Int, _ d: Int) {
