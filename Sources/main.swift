@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.10 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.11 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -461,39 +461,31 @@ struct PanelView: View {
     @ViewBuilder var batterySection: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
-            Image(systemName: s.hasBattery ? batSymbol : "powerplug.fill")
-                .font(.system(size: 14))
-                .foregroundColor(s.hasBattery ? batColor : .secondary)
-                .frame(width: 22)
-            Text("배터리").font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1).fixedSize()
             if s.hasBattery {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.10))
-                        Capsule().fill(batColor)
-                            .frame(width: g.size.width * CGFloat(min(100, max(0, s.batPct))) / 100)
-                    }
+                BatteryGlyph(pct: s.batPct, fill: batFill, charging: s.batCharging)
+                    .frame(width: 30, height: 14)
+                Text("\(s.batPct)%")
+                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                    .foregroundColor(s.batPct <= 20 && !s.batOnAC ? .red : .primary)
+                Text("· \(batShortState)").font(.system(size: 12)).foregroundColor(.secondary)
+                if let h = s.batHealth, h < 80 {
+                    Text("· 최대 \(h)%").font(.system(size: 12, weight: .semibold)).foregroundColor(.orange)
                 }
-                .frame(minWidth: 40, maxWidth: 140)
-                .frame(height: 8)
-                .frame(maxWidth: .infinity)
-                HStack(spacing: 4) {
-                    Text("\(s.batPct)%")
-                        .font(.system(size: 12, weight: s.batPct <= 20 && !s.batOnAC ? .semibold : .medium).monospacedDigit())
-                        .foregroundColor(s.batPct <= 20 && !s.batOnAC ? .red : .primary)
-                    Text("· \(batShortState)").font(.system(size: 12)).foregroundColor(.secondary)
-                    if let h = s.batHealth, h < 80 {
-                        Text("· 최대 \(h)%").font(.system(size: 12, weight: .semibold)).foregroundColor(.orange)
-                    }
-                }
-                .lineLimit(1)
-                .fixedSize()
-            } else {
                 Spacer()
+            } else {
+                Image(systemName: "powerplug.fill").font(.system(size: 14)).foregroundColor(.secondary)
                 Text("내장 배터리 없음").font(.system(size: 12)).foregroundColor(.secondary)
+                Spacer()
             }
         }
+        .lineLimit(1)
         .help(batTooltip)
+    }
+
+    var batFill: Color {
+        if s.batCharging { return Color(red: 0.20, green: 0.78, blue: 0.35) }
+        if s.batPct <= 20 && !s.batOnAC { return .red }
+        return .primary
     }
 
     var batColor: Color {
@@ -595,6 +587,40 @@ struct PanelView: View {
             }
             .ignoresSafeArea()
         )
+    }
+}
+
+// 맥 메뉴바 모양 배터리 그림: 테두리 + 잔량만큼 채움 (+ 충전 중 번개)
+struct BatteryGlyph: View {
+    let pct: Int
+    let fill: Color
+    let charging: Bool
+    var body: some View {
+        GeometryReader { g in
+            let nub: CGFloat = 2.5
+            let w = g.size.width - nub - 1
+            let h = g.size.height
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: h * 0.28)
+                    .stroke(Color.primary.opacity(0.45), lineWidth: 1)
+                    .frame(width: w, height: h)
+                RoundedRectangle(cornerRadius: h * 0.18)
+                    .fill(fill)
+                    .frame(width: max(2, (w - 4) * CGFloat(min(100, max(0, pct))) / 100), height: h - 4)
+                    .padding(.leading, 2)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.primary.opacity(0.45))
+                    .frame(width: nub, height: h * 0.38)
+                    .offset(x: w + 1)
+                if charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: h * 0.7, weight: .bold))
+                        .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.4), radius: 0.5)
+                        .frame(width: w, height: h)
+                }
+            }
+        }
     }
 }
 
