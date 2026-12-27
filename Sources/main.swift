@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.6 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.7 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -277,7 +277,7 @@ struct PanelView: View {
                 }
             }
             HStack(spacing: 6) {
-                Text("닫아도").font(.system(size: 13)).frame(width: 48, alignment: .leading)
+                Text("닫아도").font(.system(size: 12)).lineLimit(1).fixedSize().frame(width: 52, alignment: .leading)
                     .help("뚜껑을 닫아도 켜 두기 (관리자 암호 필요)")
                 Picker("", selection: Binding(get: { sleeper.lidChoice }, set: { sleeper.selectLid($0) })) {
                     ForEach(SleepGuard.lidOptions.indices, id: \.self) { i in Text(SleepGuard.lidOptions[i].0).tag(i) }
@@ -285,7 +285,7 @@ struct PanelView: View {
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             }
             HStack(spacing: 6) {
-                Text("열린 동안").font(.system(size: 13)).frame(width: 48, alignment: .leading)
+                Text("열린 동안").font(.system(size: 12)).lineLimit(1).fixedSize().frame(width: 52, alignment: .leading)
                     .help("뚜껑이 열렸을 때만 켜 두기")
                 Picker("", selection: Binding(get: { sleeper.openChoice }, set: { sleeper.selectOpen($0) })) {
                     ForEach(SleepGuard.openOptions.indices, id: \.self) { i in Text(SleepGuard.openOptions[i].0).tag(i) }
@@ -358,18 +358,22 @@ struct PanelView: View {
     @ViewBuilder var storageSection: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").font(.system(size: 12)).foregroundColor(.secondary)
-            Image(systemName: "internaldrive.fill").font(.system(size: 15)).foregroundColor(.secondary)
-            Text("Macintosh HD").font(.system(size: 13)).foregroundColor(.secondary).fixedSize()
-            Spacer(minLength: 6)
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 140, height: 8)
-                Capsule().fill(diskColor)
-                    .frame(width: 140 * CGFloat(s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0), height: 8)
+            Image(systemName: "internaldrive.fill").font(.system(size: 14)).foregroundColor(.secondary)
+            Text("Macintosh HD").font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1).fixedSize()
+            // 막대: 남는 폭에 맞춰 늘고 줄어듦 (최대 140)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.10))
+                    Capsule().fill(diskColor)
+                        .frame(width: g.size.width * CGFloat(s.diskTotal > 0 ? min(1, s.diskUsed / s.diskTotal) : 0))
+                }
             }
-            Spacer(minLength: 6)
+            .frame(minWidth: 40, maxWidth: 140)
+            .frame(height: 8)
+            .frame(maxWidth: .infinity)
             Button { actions.openStorage() } label: {
                 Text(String(format: "%.2f GB / %.2f GB", s.diskTotal - s.diskUsed, s.diskTotal))
-                    .font(.system(size: 13, weight: diskLevel > 0 ? .semibold : .regular).monospacedDigit())
+                    .font(.system(size: 12, weight: diskLevel > 0 ? .semibold : .regular).monospacedDigit())
                     .foregroundColor(diskLevel > 0 ? diskColor : .primary)
             }
             .buttonStyle(.plain)
@@ -517,6 +521,7 @@ struct PanelView: View {
             }
             }
             .padding(.trailing, 2)
+            .frame(width: 392, alignment: .leading)
             .background(GeometryReader { g in
                 Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
             })
