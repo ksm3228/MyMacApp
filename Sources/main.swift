@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.8 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.9 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -683,6 +683,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         auto.target = self
         rightMenu.addItem(auto)
         autoItem = auto
+        let syncItem = NSMenuItem(title: "웹앱(내 앱)으로 상태 보내기", action: #selector(toggleStatusSync(_:)), keyEquivalent: "")
+        syncItem.target = self
+        syncItem.state = StatusSync.shared.enabled ? .on : .off
+        rightMenu.addItem(syncItem)
+        let syncInfo = NSMenuItem(title: "   마지막 전송: 없음", action: nil, keyEquivalent: "")
+        rightMenu.addItem(syncInfo)
+        StatusSync.shared.onResult = { line in syncInfo.title = "   마지막 전송: \(line)" }
         let titleItem = NSMenuItem(title: "메뉴바에 '통합제어앱' 표시", action: #selector(toggleBarTitle(_:)), keyEquivalent: "")
         titleItem.target = self
         titleItem.state = UserDefaults.standard.bool(forKey: "barShowTitle") ? .on : .off
@@ -693,6 +700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         location.requestWhenInUseAuthorization()
         WifiKeeper.shared.start()
         installEditShortcuts()
+        StatusSync.shared.start { [weak self] in self?.statusPayload() ?? [:] }
         _ = SleepGuard.shared
 
         // 로그인 시 자동 실행: 처음엔 켬, 이후 사용자가 고른 값 유지
@@ -811,6 +819,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? fm.removeItem(at: launchAgentURL)
         }
         autoItem?.state = on ? .on : .off
+    }
+
+    @objc func toggleStatusSync(_ sender: NSMenuItem) {
+        let on = sender.state != .on
+        StatusSync.shared.enabled = on
+        sender.state = on ? .on : .off
+    }
+
+    // 웹앱으로 보낼 상태 (메인 스레드). 메모 내용은 넣지 않음.
+    func statusPayload() -> [String: Any] {
+        var net: [String: Any] = [:]
+        switch stats.symbol {
+        case "wifi": net = ["kind": "wifi", "name": stats.name, "detail": stats.kind]
+        case "cable.connector": net = ["kind": "wired", "name": "유선", "detail": stats.kind]
+        default: net = ["kind": "none"]
+        }
+        var bat: [String: Any] = ["has": stats.hasBattery]
+        if stats.hasBattery {
+            bat["pct"] = stats.batPct
+            bat["charging"] = stats.batCharging
+            bat["ac"] = stats.batOnAC
+            if let h = stats.batHealth { bat["health"] = h }
+            if let c = stats.batCycles { bat["cycles"] = c }
+        }
+        var mem: [String: Any] = ["total": stats.memTotal, "used": stats.memUsed]
+        if let p = stats.memFreePct { mem["freePct"] = p }
+        let bt: [[String: Any]] = stats.btDevices.map { d in
+            var x: [String: Any] = ["name": d.name]
+            if let p = d.levels.map(\.pct).min() { x["pct"] = p }
+            return x
+        }
+        let sg = SleepGuard.shared
+        var sleep = ""
+        if sg.lidUntil != nil { sleep = "뚜껑 닫아도 켜 둠 (\(sg.remaining(sg.lidUntil)) 남음)" }
+        else if sg.openUntil != nil { sleep = "열린 동안 켜 둠 (\(sg.remaining(sg.openUntil)))" }
+        return [
+            "name": Host.current().localizedName ?? "Mac",
+            "version": currentVersion,
+            "network": net,
+            "battery": bat,
+            "disk": ["total": stats.diskTotal, "used": stats.diskUsed],
+            "memory": mem,
+            "bluetooth": bt,
+            "sleep": sleep
+        ]
     }
 
     @objc func toggleBarTitle(_ sender: NSMenuItem) {
