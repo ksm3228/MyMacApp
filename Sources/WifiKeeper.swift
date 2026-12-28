@@ -82,6 +82,13 @@ final class WifiKeeper: ObservableObject {
     private var pinnedUntil: Date?
     private var lastKeeperJoin: (ssid: String, at: Date)?
     private var nextSettingsAttempt = Date.distantPast
+    // 인쇄 감지 → 프린터 망 자동 연결
+    private var prePrinterSSID: String?
+    private let printQueue = DispatchQueue(label: "wifi.print", qos: .utility)
+    private var printTimer: DispatchSourceTimer?
+    private var jobSeen: [String: Date] = [:]
+    private var printTriedAt = Date.distantPast
+    var printOnDemand: Bool { UserDefaults.standard.object(forKey: "printOnDemand") as? Bool ?? true }
     private var discoveryMisses = 0
     private var phoneSettleUntil = Date.distantPast   // [연결]을 누른 뒤 시스템이 연결을 마칠 때까지 다른 명령 금지
     @Published var instantHotspot: Bool = UserDefaults.standard.bool(forKey: "instantHotspot") {
@@ -96,6 +103,11 @@ final class WifiKeeper: ObservableObject {
         guard !started else { return }
         started = true
         Thread { [weak self] in self?.loop() }.start()
+        let pt = DispatchSource.makeTimerSource(queue: printQueue)
+        pt.schedule(deadline: .now() + 10, repeating: 5)
+        pt.setEventHandler { [weak self] in self?.printTick() }
+        pt.resume()
+        printTimer = pt
         refreshSaved()
     }
 
@@ -227,6 +239,61 @@ final class WifiKeeper: ObservableObject {
         }
     }
 
+    // MARK: - 인쇄 감지 → 프린터 망 자동 연결
+
+    /// 대기열 이름(예: Canon_MG3000_series)과 이름이 겹치는 저장된 프린터 망 (하나뿐이면 그것)
+    func printerSSID(forQueue q: String) -> String? {
+        let printers = savedNetworks().filter { isPrinter($0) }
+        let tokens = q.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            .filter { $0.count >= 4 && $0.contains(where: { $0.isNumber }) }
+        if let m = printers.first(where: { p in let pl = p.lowercased(); return tokens.contains { pl.contains($0) } }) {
+            return m
+        }
+        return printers.count == 1 ? printers[0] : nil
+    }
+
+    private func printTick() {
+        guard printOnDemand, let iface = CWWiFiClient.shared().interface(), iface.powerOn() else {
+            jobSeen = [:]
+            return
+        }
+        let (_, out) = Self.run("/usr/bin/lpstat", ["-o"])
+        var jobs: [(id: String, queue: String)] = []
+        for line in out.split(separator: "\n") {
+            guard let first = line.split(separator: " ").first else { continue }
+            let id = String(first)
+            guard let dash = id.lastIndex(of: "-"), id[id.index(after: dash)...].allSatisfy({ $0.isNumber }) else { continue }
+            jobs.append((id, String(id[..<dash])))
+        }
+        let now = Date()
+        let ids = Set(jobs.map { $0.id })
+        jobSeen = jobSeen.filter { ids.contains($0.key) }
+        for j in jobs where jobSeen[j.id] == nil { jobSeen[j.id] = now }
+        // 8초 넘게 대기 중인 문서가 있을 때만 (바로 출력되는 경우엔 그대로 둠)
+        guard let job = jobs.first(where: { now.timeIntervalSince(jobSeen[$0.id] ?? now) >= 8 }) else { return }
+        let cur = currentSSID()
+        if let cur, isPrinter(cur) { return }
+        guard now.timeIntervalSince(printTriedAt) >= 120 else { return }
+        guard let target = printerSSID(forQueue: job.queue) else { return }
+        guard opLock.try() else { return }
+        printTriedAt = now
+        if let cur, !isPrinter(cur) { prePrinterSSID = cur }
+        setBusy(true)
+        setStatus("인쇄 감지 → \(target) 연결 중…")
+        var ok = join(target)
+        if ok {
+            ok = false
+            for _ in 0..<20 {
+                if currentSSID() == target { ok = true; break }
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+        setBusy(false)
+        opLock.unlock()
+        setStatus(ok ? "인쇄 감지 → \(target) 연결됨 · 출력 중" : "인쇄 감지 · \(target) 연결 실패")
+        poke()
+    }
+
     // MARK: - 인스턴트 핫스팟 (시스템 설정에서 '연결' 대신 누르기)
 
     /// true: 핫스팟으로 인터넷 연결됨, false/nil: 실패 또는 시도 안 함
@@ -338,12 +405,13 @@ final class WifiKeeper: ObservableObject {
         var printerShown: String?
         var printerSince = Date()
         var printerIdleSince: Date?
-        var prePrinterSSID: String?
 
         while true {
-            guard enabled, !rankList.isEmpty,
+            let onPrinterNow = printOnDemand && (currentSSID().map { isPrinter($0) } ?? false)
+            guard (enabled && !rankList.isEmpty) || onPrinterNow,
                   let iface = CWWiFiClient.shared().interface(), iface.powerOn() else {
                 attempts = 0; candidate = nil; candidateHits = 0
+                if let s = currentSSID(), !isPrinter(s) { lastSSID = s }
                 nap(poll)
                 continue
             }
@@ -355,7 +423,7 @@ final class WifiKeeper: ObservableObject {
                     printerShown = cur
                     printerSince = now
                     printerIdleSince = nil
-                    if let prev = lastSSID, !isPrinter(prev) { prePrinterSSID = prev }
+                    if prePrinterSSID == nil, let prev = lastSSID, !isPrinter(prev) { prePrinterSSID = prev }
                     setStatus("프린터(\(cur)) 연결 중 · 자동 전환 멈춤")
                 }
                 attempts = 0; nextAttempt = .distantPast
@@ -403,9 +471,11 @@ final class WifiKeeper: ObservableObject {
             }
             if printerShown != nil {
                 printerShown = nil
+                prePrinterSSID = nil
                 setStatus("프린터 망에서 나옴 · 자동 전환 다시 동작")
                 lastSwitch = Date()
             }
+            guard enabled, !rankList.isEmpty else { nap(poll); continue }
 
             // 인터넷 확인 (실패하면 3초 뒤 한 번 더)
             var online = internetOK()
@@ -586,6 +656,7 @@ struct RankingView: View {
     var close: () -> Void
     @State private var list: [String] = []
     @State private var diagState = ""
+    @AppStorage("printOnDemand") private var printOnDemand = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -613,6 +684,11 @@ struct RankingView: View {
                 }
                 .buttonStyle(.borderless)
             }
+
+            Toggle("출력하면 프린터 망 자동 연결", isOn: $printOnDemand)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 14))
+                .help("인쇄 대기열에 문서가 8초 넘게 남아 있으면 🖨 프린터 망으로 옮겨 출력하고, 끝나면 원래 망으로 돌아옵니다")
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("아이폰 핫스팟 자동 켜기", isOn: $keeper.instantHotspot)
