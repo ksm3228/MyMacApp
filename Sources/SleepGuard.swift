@@ -164,6 +164,13 @@ final class SleepGuard: ObservableObject {
         }
     }
 
+    /// 지금 시각 기준 남은 시간 (메뉴바용)
+    func remainingNow(_ until: Date) -> String {
+        let s = max(0, Int(until.timeIntervalSinceNow))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     func remaining(_ until: Date?) -> String {
         guard let until else { return "" }
         if until == .distantFuture { return "무한" }

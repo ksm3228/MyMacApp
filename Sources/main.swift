@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.13 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.14 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -1417,6 +1417,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 출력 중: 윗줄 "출력중" 깜빡임
             blinkOn.toggle()
             img = renderTwoLine(title: "출력중", symbol: pair.0, text: pair.1, titleAlpha: blinkOn ? 1 : 0.15)
+        } else if let left = sleepRemainingTitle() {
+            // 잠자기 방지 중: 윗줄에 남은 시간
+            img = renderTwoLine(title: left, symbol: pair.0, text: pair.1)
         } else if UserDefaults.standard.bool(forKey: "barShowTitle") {
             img = renderTwoLine(title: "통합제어앱", symbol: pair.0, text: pair.1)
         } else if mode == "network" || !["storage", "battery", "memory", "bluetooth"].contains(mode) {
@@ -1425,6 +1428,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             img = renderSimple(symbol: pair.0, text: pair.1)
         }
         netItem.button?.image = img
+    }
+
+    /// 잠자기 방지가 동작 중이면 남은 시간 (닫아도 > 열린 동안 순)
+    func sleepRemainingTitle() -> String? {
+        let sg = SleepGuard.shared
+        if let u = sg.lidUntil, u > Date() { return sg.remainingNow(u) }
+        if let u = sg.openUntil {
+            if u == .distantFuture { return "∞ 깨어 있음" }
+            if u > Date() { return sg.remainingNow(u) }
+        }
+        return nil
     }
 
     // 두 줄: 윗줄 앱 이름, 아랫줄 아이콘 + 글자
