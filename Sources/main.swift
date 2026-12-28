@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.14 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.15 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -178,7 +178,6 @@ struct PanelView: View {
 
     @State private var dragging: String? = nil
     @AppStorage("memoText") private var memo = ""
-    @AppStorage("wifiOnUnplug") private var wifiOnUnplug = true
     @State private var memoCopied = false
     @State private var contentHeight: CGFloat = 400
 
@@ -235,11 +234,6 @@ struct PanelView: View {
                     Toggle("자동 전환", isOn: $keeper.autoSwitch)
                         .toggleStyle(BlueCheckboxStyle())
                         .font(.system(size: 13))
-                    Toggle("랜선 빠지면 와이파이 켜기", isOn: $wifiOnUnplug)
-                        .toggleStyle(BlueCheckboxStyle())
-                        .font(.system(size: 12))
-                        .lineLimit(1)
-                        .fixedSize()
                     if keeper.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Menu("연결") {
@@ -1346,8 +1340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 랜선이 빠지면 꺼져 있던 와이파이 켜기
         let wiredNow = iface != nil && iface != wifi?.interfaceName
-        let wifiOnUnplug = UserDefaults.standard.object(forKey: "wifiOnUnplug") as? Bool ?? true
-        if wasWired && !wiredNow && wifiOnUnplug, let wifi, !r.wifiOn {
+        // 항상 동작 (화면의 체크는 없앰)
+        if wasWired && !wiredNow, let wifi, !r.wifiOn {
             do { try wifi.setPower(true) } catch {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
