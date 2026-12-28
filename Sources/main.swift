@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.12 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.13 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -1286,6 +1286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sampleQueue = DispatchQueue(label: "panel.sample", qos: .utility)
     var sampling = false
     var wasWired = false   // sampleQueue 에서만 사용
+    var blinkOn = true
 
     struct NetSample {
         var symbol = "wifi.slash", name: String? = nil
@@ -1412,7 +1413,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pair = (symbol, "↓\(fmt(down)) ↑\(fmt(up))")
         }
         let img: NSImage
-        if UserDefaults.standard.bool(forKey: "barShowTitle") {
+        if WifiKeeper.shared.printingNow {
+            // 출력 중: 윗줄 "출력중" 깜빡임
+            blinkOn.toggle()
+            img = renderTwoLine(title: "출력중", symbol: pair.0, text: pair.1, titleAlpha: blinkOn ? 1 : 0.15)
+        } else if UserDefaults.standard.bool(forKey: "barShowTitle") {
             img = renderTwoLine(title: "통합제어앱", symbol: pair.0, text: pair.1)
         } else if mode == "network" || !["storage", "battery", "memory", "bluetooth"].contains(mode) {
             img = render(symbol: symbol, name: name, down: down, up: up)
@@ -1423,9 +1428,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 두 줄: 윗줄 앱 이름, 아랫줄 아이콘 + 글자
-    func renderTwoLine(title: String, symbol: String, text: String) -> NSImage {
+    func renderTwoLine(title: String, symbol: String, text: String, titleAlpha: CGFloat = 1) -> NSImage {
         let topAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.black]
+            .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.black.withAlphaComponent(titleAlpha)]
         let botAttr: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.black]
         let ts = (title as NSString).size(withAttributes: topAttr)

@@ -88,6 +88,8 @@ final class WifiKeeper: ObservableObject {
     private var printTimer: DispatchSourceTimer?
     private var jobSeen: [String: Date] = [:]
     private var printTriedAt = Date.distantPast
+    /// 프린터 망에 연결되어 있고 대기열에 문서가 있음 (메뉴바 "출력중" 깜빡임용)
+    var printingNow = false
     var printOnDemand: Bool { UserDefaults.standard.object(forKey: "printOnDemand") as? Bool ?? true }
     private var discoveryMisses = 0
     private var phoneSettleUntil = Date.distantPast   // [연결]을 누른 뒤 시스템이 연결을 마칠 때까지 다른 명령 금지
@@ -253,11 +255,15 @@ final class WifiKeeper: ObservableObject {
     }
 
     private func printTick() {
-        guard printOnDemand, let iface = CWWiFiClient.shared().interface(), iface.powerOn() else {
+        guard let iface = CWWiFiClient.shared().interface(), iface.powerOn() else {
             jobSeen = [:]
+            printingNow = false
             return
         }
         let (_, out) = Self.run("/usr/bin/lpstat", ["-o"])
+        let hasJobs = !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        printingNow = hasJobs && (currentSSID().map { isPrinter($0) } ?? false)
+        guard printOnDemand else { jobSeen = [:]; return }
         var jobs: [(id: String, queue: String)] = []
         for line in out.split(separator: "\n") {
             guard let first = line.split(separator: " ").first else { continue }
