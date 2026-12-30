@@ -306,6 +306,7 @@ final class WifiKeeper: ObservableObject {
     private func activatePhone() -> Bool? {
         guard InstantHotspot.available, Date() >= nextSettingsAttempt, let phone = phoneSSID else { return nil }
         if currentSSID() == phone { return nil }
+        if let cur = currentSSID(), isPrinter(cur) { return nil }   // 프린터 망에 있는 동안은 핫스팟 켜지 않음
         setStatus("아이폰 핫스팟 켜는 중 (시스템 설정)…")
         let result = InstantHotspot.select(phone: phone) { [weak self] in
             guard let self else { return false }
@@ -448,12 +449,14 @@ final class WifiKeeper: ObservableObject {
                 opLock.lock()
                 let pinned = (pinnedUntil ?? .distantPast) > now
                 opLock.unlock()
-                if let idle = printerIdleSince, now.timeIntervalSince(idle) >= 120,
+                if let idle = printerIdleSince, now.timeIntervalSince(idle) >= 180,
                    now.timeIntervalSince(printerSince) >= 60, !pinned, opLock.try() {
                     setBusy(true)
                     var targets: [String] = []
                     if let prev = prePrinterSSID { targets.append(prev) }
-                    targets += recoveryOrder(current: cur).filter { !targets.contains($0) }
+                    // 아이폰 핫스팟으로는 복귀하지 않음 (프린터가 아직 인쇄 중일 수 있음)
+                    targets += recoveryOrder(current: cur).filter { !targets.contains($0) && !looksLikePhone($0) }
+                    targets = targets.filter { !looksLikePhone($0) }
                     var back: String?
                     for t in targets.prefix(4) {
                         setStatus("프린터 출력 끝 → \(t)로 복귀 중…")
