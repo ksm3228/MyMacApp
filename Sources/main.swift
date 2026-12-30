@@ -8,7 +8,7 @@ import IOKit
 import IOKit.ps
 import ServiceManagement
 
-// MyApp v6.15 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
+// MyApp v6.16 — 메뉴바: 네트워크(이름·다운/업로드 속도), 클릭하면 패널(네트워크·저장 공간·메모리), 자동 업데이트
 
 // MARK: - 패널 데이터
 
@@ -304,7 +304,7 @@ struct PanelView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 6).fill(color).frame(width: 24, height: 24)
                 if let letter {
-                    Text(letter).font(.system(size: 15, weight: .heavy)).foregroundColor(.white)
+                    Text(letter).font(.system(size: letter.count > 1 ? 11 : 15, weight: .heavy)).foregroundColor(.white)
                 } else {
                     Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
                 }
@@ -328,6 +328,9 @@ struct PanelView: View {
                 }
                 quickLink("클로드", symbol: "sparkle", color: Color(red: 0.85, green: 0.47, blue: 0.34)) {
                     actions.openClaude()
+                }
+                quickLink("디즈니+", letter: "D+", color: Color(red: 0.06, green: 0.15, blue: 0.40)) {
+                    actions.openURL(URL(string: "https://www.disneyplus.com")!)
                 }
                 Spacer()
                 Button("설정…") { actions.openURL(URL(string: "https://github.com/ksm3228/MyMacApp/releases")!) }
